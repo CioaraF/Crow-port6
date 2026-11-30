@@ -246,10 +246,10 @@ const ITEMS: &[Item] = &[
     Item::new(GRAPHICS, "VICTORY_DLSS_PRESET", "DLSS model preset", &[("", "Chosen by DLSS"), ("k", "K"), ("j", "J"), ("m", "M"), ("l", "L")],
         &["Which DLSS model preset is used. Default lets the installed DLSS version choose."]),
     // Series S with DLSS off (`apps\victory\src\play.rs`, `FSR_MODES`): the scene under FidelityFX.
-    Item::new(GRAPHICS, "VICTORY_MENU_FSR", "FSR scale (Series S, DLSS off)", &[("quality", "1280 x 720 (game's own FSR)"), ("balanced", "1113 x 626 (AMD FSR)"), ("performance", "960 x 540 (AMD FSR, fastest)")],
+    Item::new(GRAPHICS, "VICTORY_MENU_FSR", "FSR scale (Series S, DLSS off)", &[("quality", "1280 x 720 (game's own FSR)"), ("quality-amd", "1280 x 720 (AMD FSR, faster)"), ("balanced", "1113 x 626 (AMD FSR)"), ("performance", "960 x 540 (AMD FSR, fastest)")],
         &["With DLSS off on Series S: the render resolution upscaled to 1920 x 1080.",
-          "720: the game's own upscaler. 626 and 540: AMD's PC FSR in its place.",
-          "FSR 3 frame generation runs with all three."]),
+          "The game's own upscaler costs about 13 ms a frame on NVIDIA; AMD's PC FSR takes its place in the others.",
+          "FSR 3 frame generation runs with all four."]),
     // Not "Render and output resolution": with DLSS on, the game renders below the output.
     // Series X's; in its place on Series S, the render resolution below (`Menu::hidden`).
     Item::new(GRAPHICS, X_RES, "Resolution", &[("1440", "2560 x 1440"), ("1080to1440", "1920 x 1080 upscaled to 1440p"), ("4k", "3840 x 2160")],

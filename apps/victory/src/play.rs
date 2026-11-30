@@ -172,7 +172,10 @@ const DLSS_MODES: [&str; 5] = ["off", "dlaa", "quality", "balanced", "performanc
 /// the console's own 1280x720, which the title's own FidelityFX takes; smaller sizes are
 /// upscaled by AMD's PC FSR in its place (`VICTORY_FSR_UPSCALE`), as the title's divides by
 /// zero at them.
-const FSR_MODES: [&str; 3] = ["quality", "balanced", "performance"];
+/// quality-amd: the console's 1280x720 with AMD's PC FSR in place of the title's, whose
+/// upscaling (its shipping FSR4, int8 dot products) took 13 ms of an RTX 3060's frame
+/// (2026-11-30: 13.1 to 15.6 fps at the same size, the pictures alike).
+const FSR_MODES: [&str; 4] = ["quality", "quality-amd", "balanced", "performance"];
 /// The Series S scene heights the F1 menu offers and the DLSS mode of each: the picture
 /// is 1920x1080, the scene that mode's share of it (720: the game's own size, and what
 /// it stays at without DLSS: the title's own FidelityFX path from 540 stopped it at the
@@ -214,8 +217,8 @@ pub(crate) struct Play {
     #[arg(long, default_value = "auto", value_parser = FG_TYPES)]
     fg_type: String,
     /// Series S with DLSS off: the scene's size, upscaled by FidelityFX. quality: 1280x720
-    /// (the title's own), balanced: about 1114x626, performance: 960x540 (AMD's PC FSR for
-    /// these two).
+    /// (the title's own), quality-amd: 1280x720 by AMD's PC FSR (faster), balanced: about
+    /// 1114x626, performance: 960x540 (AMD's PC FSR for these two).
     #[arg(long, default_value = "quality", value_parser = FSR_MODES)]
     fsr: String,
     /// Frames a second at most (30: the title's own rate; 1000: no cap).
@@ -457,7 +460,7 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     let game_fsr = series_s && !dlss_on;
     // (quality is the game as it is: no switch, unless FSR 3 frame generation runs, below.)
     if game_fsr && fsr != "quality" {
-        set("VICTORY_DLSS_MODE", fsr);
+        set("VICTORY_DLSS_MODE", if fsr == "quality-amd" { "quality" } else { fsr });
         set("VICTORY_FSR_PATH", "1");
         set("VICTORY_FSR_UPSCALE", "1");
     }
@@ -957,6 +960,12 @@ mod tests {
         assert_eq!(s.get("VICTORY_DLSS_MODE").map(String::as_str), Some("quality"));
         assert_eq!(s.get("VICTORY_FSR_FRAMEGEN").map(String::as_str), Some("1"));
         assert_eq!((s.get("VICTORY_FSR_PATH"), s.get("VICTORY_FSR_UPSCALE")), (None, None));
+        // quality-amd: the console's size, AMD's upscaler
+        let menu = parse_menu("VICTORY_MENU_CONSOLE=series-s\r\nVICTORY_MENU_DLSS=off\r\nVICTORY_MENU_FSR=quality-amd\r\n");
+        let (s, _) = settings(&options(), &menu, Some(Path::new("x")));
+        let get = |k: &str| s.get(k).map(String::as_str);
+        assert_eq!((get("VICTORY_DLSS_MODE"), get("VICTORY_FSR_PATH"), get("VICTORY_FSR_UPSCALE")), (Some("quality"), Some("1"), Some("1")));
+        assert_eq!(get("VICTORY_MENU_FSR"), Some("quality-amd"));
         // Series X keeps needing DLSS for any frame generation
         let menu = parse_menu("VICTORY_MENU_DLSS=off\r\nVICTORY_MENU_FG_TYPE=fsr\r\nVICTORY_MENU_FRAMEGEN=2\r\n");
         let (s, _) = settings(&options(), &menu, Some(Path::new("x")));
