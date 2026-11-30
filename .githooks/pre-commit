@@ -1,0 +1,3 @@
+#!/bin/sh
+# The asset policy on what is staged (docs/asset-policy.md). Installed by `cargo xtask install-hooks`.
+exec cargo run --locked -q -p xtask -- policy --staged

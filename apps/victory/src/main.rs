@@ -180,9 +180,9 @@ pub static D3D12SDKPath: SdkPath = SdkPath(c".\\D3D12\\".as_ptr());
 
 #[derive(Parser)]
 #[command(
-    name = "whiplash-nvidia",
+    name = "crow-victory",
     version,
-    about = "Whiplash NVIDIA — run an Xbox Series title natively on Windows"
+    about = "Crow-victory — run an Xbox Series title natively on Windows"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -388,24 +388,24 @@ enum Console {
     SeriesS,
 }
 
-/// Maps launcher-facing `WHIPLASH_*` environment variables onto the runtime's
+/// Maps launcher-facing `CROW_*` environment variables onto the runtime's
 /// internal path/log/adapter variables before any worker thread starts.
-fn apply_whiplash_env_aliases() {
+fn apply_launcher_env_aliases() {
     const ALIASES: &[(&str, &str)] = &[
-        ("WHIPLASH_HOME", "VICTORY_HOME"),
-        ("WHIPLASH_ADAPTER", "VICTORY_ADAPTER"),
-        ("WHIPLASH_D3D12_ADAPTER", "VICTORY_D3D12_ADAPTER"),
-        ("WHIPLASH_HEAP", "VICTORY_HEAP"),
-        ("WHIPLASH_CONFIG", "VICTORY_CONFIG"),
-        ("WHIPLASH_GAME_DIR", "VICTORY_GAME_DIR"),
-        ("WHIPLASH_CACHE_DIR", "VICTORY_CACHE_DIR"),
-        ("WHIPLASH_DATA_DIR", "VICTORY_DATA_DIR"),
-        ("WHIPLASH_STREAMLINE_DIR", "VICTORY_STREAMLINE_DIR"),
-        ("WHIPLASH_FIDELITYFX_DIR", "VICTORY_FIDELITYFX_DIR"),
-        ("WHIPLASH_LOG", "VICTORY_LOG"),
+        ("CROW_HOME", "VICTORY_HOME"),
+        ("CROW_ADAPTER", "VICTORY_ADAPTER"),
+        ("CROW_D3D12_ADAPTER", "VICTORY_D3D12_ADAPTER"),
+        ("CROW_HEAP", "VICTORY_HEAP"),
+        ("CROW_CONFIG", "VICTORY_CONFIG"),
+        ("CROW_GAME_DIR", "VICTORY_GAME_DIR"),
+        ("CROW_CACHE_DIR", "VICTORY_CACHE_DIR"),
+        ("CROW_DATA_DIR", "VICTORY_DATA_DIR"),
+        ("CROW_STREAMLINE_DIR", "VICTORY_STREAMLINE_DIR"),
+        ("CROW_FIDELITYFX_DIR", "VICTORY_FIDELITYFX_DIR"),
+        ("CROW_LOG", "VICTORY_LOG"),
     ];
-    for &(whiplash, internal) in ALIASES {
-        if let Some(val) = std::env::var_os(whiplash).filter(|v| !v.is_empty()) {
+    for &(launcher, internal) in ALIASES {
+        if let Some(val) = std::env::var_os(launcher).filter(|v| !v.is_empty()) {
             // SAFETY: called at process startup in `main` before any worker threads exist.
             unsafe { std::env::set_var(internal, val) };
         }
@@ -413,7 +413,7 @@ fn apply_whiplash_env_aliases() {
 }
 
 fn main() -> Result<()> {
-    apply_whiplash_env_aliases();
+    apply_launcher_env_aliases();
     #[cfg(windows)]
     match_d3d12_core();
     // Before anything else can take the address space it needs.
@@ -430,7 +430,7 @@ fn main() -> Result<()> {
     // Started with nothing after its name (a double click): play.
     let bare = std::env::args_os().len() == 1;
     let cli = if bare && cfg!(windows) {
-        Cli::parse_from(["whiplash-nvidia", "play"])
+        Cli::parse_from(["crow-victory", "play"])
     } else {
         Cli::parse()
     };
@@ -440,7 +440,7 @@ fn main() -> Result<()> {
     if let Command::Play(options) = &cli.command {
         // (Read before `prepare` clears the `VICTORY_...` variables: the menu's restart sets it.)
         let preload = options.preload
-            || std::env::var_os("WHIPLASH_PRELOAD").is_some_and(|v| v == "1")
+            || std::env::var_os("CROW_PRELOAD").is_some_and(|v| v == "1")
             || std::env::var_os("VICTORY_PRELOAD").is_some_and(|v| v == "1");
         let done = play::prepare(options).and_then(|ready| {
             if preload {

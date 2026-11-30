@@ -60,7 +60,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("VICTORY_JOIN_COPIES", "1"),
     ("VICTORY_CARD_STEPS", "2"),
     // A write of title memory flushes only the refreshes it meets (RTX 3060: the submitting
-    // thread 93.5 to 69 ms a frame, the earlier VIctory build f4631f18)
+    // thread 93.5 to 69 ms a frame, measured first in the earlier VIctory build, fsr-fg f4631f18)
     ("VICTORY_WRITE_BY_RANGE", "1"),
     ("VICTORY_CARD_BUFFERS_MIN_KB", "64"),
     ("VICTORY_INDIRECT_WINDOW", "1"),
@@ -227,7 +227,7 @@ pub(crate) struct Play {
     /// Add or override a switch, as often as needed: `--set VICTORY_X=1`.
     #[arg(long = "set", value_name = "NAME=VALUE")]
     more: Vec<String>,
-    /// Make every shader before the title starts (`whiplash-nvidia preload`, as the
+    /// Make every shader before the title starts (`crow-victory preload`, as the
     /// F1 menu's "PRELOAD SHADERS" does): a while, maybe long.
     #[arg(long)]
     pub(crate) preload: bool,
@@ -564,7 +564,7 @@ fn log_file(logs: &Path) -> Result<PathBuf> {
 }
 
 /// The start of the built-in launcher's log names.
-const LOG_PREFIX: &str = "whiplash-nvidia-play-";
+const LOG_PREFIX: &str = "crow-victory-play-";
 
 /// At a start without NVIDIA's files: says where to put them (this build
 /// downloads nothing). `picked`: DLSS was turned on in the F1 menu, which
@@ -745,7 +745,7 @@ fn resolve_exe(target: Option<&Path>, here: &Path) -> Result<PathBuf> {
         None => [here, Path::new(".")].iter().find_map(|dir| manifest_executable(dir)).with_context(|| {
             format!(
                 "no title beside this program ({}): put the program into your own dump's folder, beside \
-                 its MicrosoftGame.config, or pass the game folder/executable (`whiplash-nvidia play <path>`)",
+                 its MicrosoftGame.config, or pass the game folder/executable (`crow-victory play <path>`)",
                 here.display()
             )
         }),
@@ -833,7 +833,7 @@ pub(crate) fn prepare(o: &Play) -> Result<Ready> {
         && let Some(mark) = warmup_mark(&home, &program)
         && !mark.exists()
     {
-        println!("First start of this version of whiplash-nvidia.exe: the game restarts by itself {WARMUP_SECONDS} seconds after it");
+        println!("First start of this version of crow-victory.exe: the game restarts by itself {WARMUP_SECONDS} seconds after it");
         println!("loads into the game (press A at the title screen), once (a new version's first run otherwise stays at about 14 fps).");
         s.insert("VICTORY_WARMUP_RESTART".to_owned(), WARMUP_SECONDS.to_string());
         s.insert("VICTORY_WARMUP_MARK".to_owned(), mark.to_string_lossy().into_owned());

@@ -1,5 +1,7 @@
 # What was learned on the RX 7900 XTX (2026-11-23 to 2026-11-25)
 
+*(Upstream notes, kept as received. Crow-victory's own findings on an RTX 3060 / Ryzen 7 3800X are in [performance-notes.md](performance-notes.md) and [tested-pc.md](tested-pc.md).)*
+
 One PC: i9-12900K (8 fast cores, 8 slow ones, 24 threads), 64 GB, Radeon RX 7900 XTX
 24 GB, Windows 11, 1440p, Series X profile. Figures are of diagnostics builds with a
 screenshot a second. Scenes are not the same from run to run, so read differences

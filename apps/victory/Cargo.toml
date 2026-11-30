@@ -1,6 +1,6 @@
 [package]
 name = "victory"
-description = "Whiplash NVIDIA command-line front end: inspect, census, convert, play."
+description = "Crow-victory command-line front end: inspect, census, convert, play."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "whiplash-nvidia"
+name = "crow-victory"
 path = "src/main.rs"
 
 [dependencies]

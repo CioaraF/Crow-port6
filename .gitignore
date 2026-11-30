@@ -1,3 +1,5 @@
 /target/
 /victory.toml
 /victory-settings*.txt
+/crow-victory.local.cmd
+/CLAUDE.local.md
