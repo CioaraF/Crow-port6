@@ -8696,6 +8696,8 @@ impl HostList {
     /// Only after the list's last submission finished (every one is waited
     /// for).
     pub(crate) fn reset(&self) {
+        // (Every submission of the list has run: the card's times in the title's events are read.)
+        self.events.harvest_times();
         let left_open = self.still_left_open();
         self.resets.fetch_add(1, Ordering::Relaxed);
         self.changed_something();
@@ -12255,6 +12257,7 @@ impl Meter {
         spans::line(frames);
         crate::shadow::back_line(frames);
         submit_split_line(frames);
+        crate::pass_events::times::line(frames);
         fresh_open_line(frames);
         crate::heap_marks::line(frames);
         #[cfg(feature = "diagnostics")]

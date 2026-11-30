@@ -51,6 +51,8 @@ use windows::Win32::Graphics::Direct3D12::{
 
 use crate::title_events::{Open, Stack, Tally};
 
+pub(crate) mod times;
+
 /// What `VICTORY_PASS_EVENTS` says: `1` the lists and our passes, `2` also
 /// the runs under one pipeline, anything else (or unset) nothing.
 fn parse(value: Option<&std::ffi::OsStr>) -> u8 {
@@ -141,6 +143,8 @@ pub(crate) struct ListEvents {
     /// The title's own events open in the list (`crate::title_events`;
     /// empty unless that switch is on).
     titles: Mutex<Stack>,
+    /// The card's timestamps at the title's events ([`times`]).
+    times: Mutex<times::Times>,
 }
 
 /// What [`ListEvents`] keeps with the switch on.
@@ -164,8 +168,23 @@ impl ListEvents {
         self.more.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn times(&self) -> std::sync::MutexGuard<'_, times::Times> {
+        self.times.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The host list is reset, every submission of it has run: the card's
+    /// times in the title's events are read ([`times`]).
+    pub(crate) fn harvest_times(&self) {
+        if times::on() {
+            self.times().harvest();
+        }
+    }
+
     /// Begins `title: list <n>` in `list` (open) unless it is begun already.
     pub(crate) fn begin_title(&self, list: &ID3D12GraphicsCommandList) {
+        if times::on() {
+            self.times().list_begins(list, "title: before its first pipeline".to_owned());
+        }
         if !on() || self.open.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -183,6 +202,9 @@ impl ListEvents {
     /// For a host list of ours: begins `name` in `list` (open) as the list's
     /// event, which its close ends, unless one is begun already.
     pub(crate) fn begin_ours(&self, list: &ID3D12GraphicsCommandList, name: &str) {
+        if times::on() {
+            self.times().list_begins(list, format!("ours list: {name}"));
+        }
         if on() && !self.open.swap(true, Ordering::AcqRel) {
             *self.more() = More { label: name.to_owned(), ..More::default() };
             begin_raw(list, name);
@@ -194,6 +216,10 @@ impl ListEvents {
     /// with [`runs`], the run under the last one ends and this one's begins
     /// (after the work of ours the list is in, if it is in some).
     pub(crate) fn pipeline(&self, list: &ID3D12GraphicsCommandList, compute: bool, stages: &str) {
+        if times::on() {
+            let kind = if compute { "dispatch" } else { "draw" };
+            self.times().pipeline_set(list, format!("{kind} {}", stages.trim_start_matches('[').trim_end_matches(']')));
+        }
         if !runs() || !self.open.load(Ordering::Acquire) {
             return;
         }
@@ -239,12 +265,16 @@ impl ListEvents {
     /// Work of ours inside the list (open), as the event `name`, until the
     /// guard is dropped: a pipeline set meanwhile begins its run after it.
     pub(crate) fn inline<'a>(&'a self, list: &'a ID3D12GraphicsCommandList, name: &'a str) -> Inline<'a> {
+        let timed = times::on().then(|| {
+            self.times().inline_begin(list, name);
+            (self, list)
+        });
         if !on() {
-            return Inline(None);
+            return Inline(None, timed);
         }
         self.inline.fetch_add(1, Ordering::AcqRel);
         begin_raw(list, name);
-        Inline(Some((self, list, name)))
+        Inline(Some((self, list, name)), timed)
     }
 
     /// Ends the list's events in `list` (still open), if they are open: the
@@ -263,6 +293,9 @@ impl ListEvents {
             for event in left.iter().rev() {
                 title_end_raw(list, event);
             }
+        }
+        if times::on() {
+            self.times().close(list);
         }
         if !open {
             return;
@@ -293,6 +326,9 @@ impl ListEvents {
         let event = Open { metadata, data: data.into() };
         let run = self.pause_run(list);
         title_begin_raw(list, &event);
+        if times::on() {
+            self.times().begin(list, metadata, data);
+        }
         self.titles().begin(event);
         self.resume_run(list, run);
     }
@@ -307,6 +343,9 @@ impl ListEvents {
         };
         let run = self.pause_run(list);
         title_end_raw(list, &event);
+        if times::on() {
+            self.times().end(list);
+        }
         self.resume_run(list, run);
     }
 
@@ -327,6 +366,9 @@ impl ListEvents {
             drop(self.pause_run(list));
             for event in carried.iter().rev() {
                 title_end_raw(list, event);
+                if times::on() {
+                    self.times().end(list);
+                }
             }
         }
         carried
@@ -341,6 +383,9 @@ impl ListEvents {
         let run = self.pause_run(list);
         for event in carried {
             title_begin_raw(list, &event);
+            if times::on() {
+                self.times().begin(list, event.metadata, &event.data);
+            }
             self.titles().again(event);
         }
         self.resume_run(list, run);
@@ -388,10 +433,17 @@ impl ListEvents {
 /// Work of ours inside a list ([`ListEvents::inline`]): its event ends when
 /// this is dropped.
 #[must_use = "the event ends when this is dropped"]
-pub(crate) struct Inline<'a>(Option<(&'a ListEvents, &'a ID3D12GraphicsCommandList, &'a str)>);
+pub(crate) struct Inline<'a>(
+    Option<(&'a ListEvents, &'a ID3D12GraphicsCommandList, &'a str)>,
+    /// Timed ([`times`]): the run goes back to the title's pipeline's.
+    Option<(&'a ListEvents, &'a ID3D12GraphicsCommandList)>,
+);
 
 impl Drop for Inline<'_> {
     fn drop(&mut self) {
+        if let Some((events, list)) = self.1.take() {
+            events.times().inline_end(list);
+        }
         let Some((events, list, name)) = self.0.take() else {
             return;
         };
