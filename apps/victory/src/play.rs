@@ -68,14 +68,15 @@ const SETTINGS: &[(&str, &str)] = &[
     ("VICTORY_UPLOAD_AHEAD", "1"),
     ("VICTORY_SHOW_AFTER", "1"),
     ("VICTORY_MAP_THREADS", "1"),
-    // A frame's texture passes within 8 ms together; helpers woken at each submission's start
-    // (foxhound 0.2.0-pre.4, from its PR #13; its launcher sets 8 and 1)
+    // A frame's texture passes within 8 ms together (foxhound 0.2.0-pre.4, from its PR #13).
+    // Helpers not woken at each submission's start, helper threads at raised priority, shader
+    // writes into write-combined copies left on the card: RTX 3060 / Ryzen 7 3800X (8 cores),
+    // Series S open world, 2026-11-30: 12.0 to 12.7 fps for the copies alone (copying back 19 to
+    // 15 ms a frame, the picture the same), the four together a few per cent more.
     ("VICTORY_TEXSPK_PASS_MS", "8"),
-    ("VICTORY_PASSES_HOT", "1"),
-    // Keep helper threads at normal priority so 8-core CPUs do not starve render/game threads
-    ("VICTORY_HELPER_PRIORITY", "0"),
-    // Shader writes into write-combined copies keep full GPU->CPU coherence by default (FIX-05)
-    ("VICTORY_WC_NO_BACK", "0"),
+    ("VICTORY_PASSES_HOT", "0"),
+    ("VICTORY_HELPER_PRIORITY", "1"),
+    ("VICTORY_WC_NO_BACK", "1"),
     ("VICTORY_WC_NO_BACK_MIN_KB", "1024"),
     // Rebuild descriptor tables after cut lists and track aliased-texture copies exactly (FIX-06A/06E)
     ("VICTORY_CUT_TABLES", "1"),
@@ -93,11 +94,13 @@ const SETTINGS: &[(&str, &str)] = &[
     ("VICTORY_TEXTURE_POOL", "1"),
     ("VICTORY_RIPE_BLOCKS", "0"),
     ("VICTORY_TEXTURE_NO_WAIT", "1"),
-    ("VICTORY_TEXTURE_CATCHUP", "1"),
+    // (No catch-up and every level from the start, as the earlier VIctory build: sharp at once, and
+    // the 12 GB card's budget holds it on Series S.)
+    ("VICTORY_TEXTURE_CATCHUP", "0"),
     ("VICTORY_TEXTURE_STAGE_MS", "16"),
     ("VICTORY_TEXTURE_RETRY", "1"),
     ("VICTORY_SWEEP_WRAP", "1"),
-    ("VICTORY_LEVELS_ON_DEMAND", "1"),
+    ("VICTORY_LEVELS_ON_DEMAND", "0"),
     ("VICTORY_PRELUDE_UPLOADS", "1"),
     ("VICTORY_SHOW_NEW_LATER", "1"),
     ("VICTORY_POOL_SMALL", "0"),
@@ -1019,18 +1022,18 @@ mod tests {
         // Shader-keying NaN switches stay unset by default so warmed shader caches remain valid.
         assert_eq!(get("VICTORY_NAN_GUARD"), None);
         assert_eq!(get("VICTORY_NAN_METER"), None);
-        assert_eq!(get("VICTORY_WC_NO_BACK"), Some("0"));
-        assert_eq!(get("VICTORY_HELPER_PRIORITY"), Some("0"));
+        assert_eq!(get("VICTORY_WC_NO_BACK"), Some("1"));
+        assert_eq!(get("VICTORY_HELPER_PRIORITY"), Some("1"));
         assert_eq!(get("VICTORY_VRAM_BUDGET_MB"), Some("0"));
         assert_eq!(get("VICTORY_SPARES_BY_HEADROOM"), Some("1"));
-        assert_eq!(get("VICTORY_LEVELS_ON_DEMAND"), Some("1"));
+        assert_eq!(get("VICTORY_LEVELS_ON_DEMAND"), Some("0"));
         assert_eq!(get("VICTORY_GPU_RESIDENT"), Some("1"));
         assert_eq!(get("VICTORY_SPLIT_DISPATCH"), Some("1"));
         assert_eq!(get("VICTORY_ASYNC_PSO_SAVE"), Some("1"));
         assert_eq!(get("VICTORY_AMBIENT_CAMERA"), Some("title"));
         assert_eq!(get("VICTORY_AMBIENT_NORMALS"), Some("title"));
         assert!(get("VICTORY_PAIRED_ONLY").is_some_and(|v| v.contains("0a5ecfee6b79e13b")));
-        assert_eq!(get("VICTORY_TEXTURE_CATCHUP"), Some("1"));
+        assert_eq!(get("VICTORY_TEXTURE_CATCHUP"), Some("0"));
         assert_eq!(get("VICTORY_CUT_TABLES"), Some("1"));
         assert_eq!(get("VICTORY_TEXTURE_RETRY"), Some("1"));
         assert_eq!(get("VICTORY_SWEEP_WRAP"), Some("1"));
