@@ -202,6 +202,7 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md). In short:
 | [docs/crow-victory-changes.md](docs/crow-victory-changes.md) | Every change in this fork: switch, default, files, measurements, commit |
 | [docs/tested-pc.md](docs/tested-pc.md) | The tested PC, the settings, the method, all measured results |
 | [docs/performance-notes.md](docs/performance-notes.md) | Profiling how-to, frame-time breakdown, what was tried and rejected, what to do next |
+| [docs/more-fps-plan.md](docs/more-fps-plan.md) | The plan for more fps: unified memory, PCIe and CPU/GPU overlap, mapped against GTAC's notes; analysis first, then code |
 | [tools/bench/README.md](tools/bench/README.md) | The automated benchmark harness |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Building, checks, game tests, rules for changes |
 | [docs/architecture.md](docs/architecture.md) | Crate boundaries and data flow |

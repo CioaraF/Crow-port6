@@ -1,5 +1,7 @@
 # Performance notes: how to profile, where a frame goes, what to do next
 
+*The plan built on these notes, with the analysis steps and code changes in order: [more-fps-plan.md](more-fps-plan.md).*
+
 The state on 2026-12-01, on the [tested PC](tested-pc.md) (RTX 3060 / Ryzen 7 3800X), Series S,
 1280 x 720 with AMD FSR to 1080p, frame generation off: **about 15.6-16 fps rendered, CPU-bound.**
 This page is for whoever picks the work up.
