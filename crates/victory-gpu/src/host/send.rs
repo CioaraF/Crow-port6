@@ -257,6 +257,18 @@ pub(super) struct Own {
 /// Runs whose pairs are one piece of work.
 const RUNS_AT_A_TIME: usize = 4096;
 
+/// `VICTORY_SEND_WIDE_KB=<n>`: a submission's bytes go to its own memory on several threads
+/// from `n` KiB in all (unset: 4 MiB, as every copy of `crate::shadow::copy_all`). A frame sent
+/// some 31 MB up in about forty submissions, each under the 4 MiB, so all of it was copied on
+/// the submitting thread (4.3 ms a frame, RTX 3060 / Ryzen 7 3800X, Series S open world), into
+/// memory that may be the card's own behind the bus (`on_card`).
+fn wide_from() -> usize {
+    static FROM: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *FROM.get_or_init(|| {
+        std::env::var("VICTORY_SEND_WIDE_KB").ok().and_then(|v| v.trim().parse::<usize>().ok()).map_or(4 << 20, |kb| kb << 10)
+    })
+}
+
 /// Takes what `dirty` sends up out of the CPU sides.
 pub(super) fn take(host: &Host, dirty: &[(std::sync::Arc<Shadow>, Vec<(usize, usize)>)]) -> Option<Own> {
     let began = std::time::Instant::now();
@@ -328,7 +340,7 @@ pub(super) fn take(host: &Host, dirty: &[(std::sync::Arc<Shadow>, Vec<(usize, us
     STATS[0].fetch_add(moves.iter().map(|m| m.2 as u64).sum(), Ordering::Relaxed);
     STATS[1].fetch_add(moves.len() as u64, Ordering::Relaxed);
     STATS[2].fetch_add(copies.iter().map(|c| u64::from(c.pairs.1)).sum(), Ordering::Relaxed);
-    crate::shadow::copy_all(moves);
+    crate::shadow::copy_all_over(moves, wide_from());
     STATS[3].fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
     Some(Own { memory, copies })
 }

@@ -6143,9 +6143,12 @@ impl Host {
             }
             None => 0,
         };
+        let t0 = std::time::Instant::now();
         let gathering = crate::timeline::span("copies in the card's memory: what changed");
         let mut dirty = crate::shadow::card_dirty(sent_as);
         gathering.end();
+        CARD_BEFORE[0].fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        let t1 = std::time::Instant::now();
         if declared.is_empty() && dirty.is_empty() && looked.is_empty() {
             return None;
         }
@@ -6208,9 +6211,13 @@ impl Host {
             }
         }
         // The bytes as they are now, whatever later submissions put there.
+        CARD_BEFORE[1].fetch_add(t1.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        let t2 = std::time::Instant::now();
         let taking = crate::timeline::span("copies in the card's memory: taken");
         let own = if send::own() { send::take(self, &dirty) } else { None };
         taking.end();
+        CARD_BEFORE[2].fetch_add(t2.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        let t3 = std::time::Instant::now();
         if own.is_some() {
             for (shadow, ranges) in &dirty {
                 if shadow.is_sparse() && !ranges.is_empty() {
@@ -6361,6 +6368,7 @@ impl Host {
             used.push((false, sync));
         }
         drop(order);
+        CARD_BEFORE[3].fetch_add(t3.elapsed().as_nanos() as u64, Ordering::Relaxed);
         let mut plan = CardPlan {
             ranges: Vec::new(),
             check: None,
@@ -7768,12 +7776,18 @@ impl Host {
         }
         // What shaders may write through views they pick: last, so that no
         // refresh of this submission leaves it alone.
+        let part_began = std::time::Instant::now();
         let picked = crate::picked::declare(runs);
         for (shadow, at, len) in &picked.written {
             shadow.writing(*at, *len);
         }
+        let part_picked = std::time::Instant::now();
         let declared = declared_writes(runs);
+        let part_declared = std::time::Instant::now();
         let card = self.card_before(&declared, &picked, flown);
+        CARD_PARTS[0].fetch_add((part_picked - part_began).as_nanos() as u64, Ordering::Relaxed);
+        CARD_PARTS[1].fetch_add((part_declared - part_picked).as_nanos() as u64, Ordering::Relaxed);
+        CARD_PARTS[2].fetch_add(part_declared.elapsed().as_nanos() as u64, Ordering::Relaxed);
         #[cfg(feature = "diagnostics")]
         let card = no_store::predicted(card, runs, &picked);
         if let Some(probe) = probe {
@@ -10310,6 +10324,16 @@ static SPLIT: [std::sync::atomic::AtomicU64; 16] = [const { std::sync::atomic::A
 /// those known to copy nothing, and those done on several threads.
 static FLUSHES: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
+/// Since the last frame-rate line, nanoseconds of the submitting thread's part "for copies in the
+/// card's memory": the writes through picked views declared, the lists' declared writes, the
+/// card copies' passes planned (`Host::card_before`).
+static CARD_PARTS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// Of [`Host::card_before`], nanoseconds since the last frame-rate line: what changed gathered,
+/// the copies made ready (sparse tiles, bytes from before), the bytes taken (`send::take`), the
+/// list recorded (the rest: the compare planned).
+static CARD_BEFORE: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
 /// Since the last frame-rate line: steps that wrote a known range of title memory and flushed
 /// only the refreshes that range meets ([`Batch::title_written_in`]).
 static WRITES_BY_RANGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -10373,6 +10397,25 @@ fn submit_split_line(frames: f64) {
     let all: f64 = [0, 1, 2, 3, 4, 5, 11, 12, 13, 14, 15].iter().map(|&i| ms[i]).sum();
     if all + after <= 0.0 {
         return;
+    }
+    let card_parts: [f64; 3] = std::array::from_fn(|i| CARD_PARTS[i].swap(0, Ordering::Relaxed) as f64 / 1e6 / frames);
+    let card_before: [f64; 4] = std::array::from_fn(|i| CARD_BEFORE[i].swap(0, Ordering::Relaxed) as f64 / 1e6 / frames);
+    if card_before.iter().sum::<f64>() > 0.0 {
+        tracing::info!(
+            "planning the card copies' passes, per frame: {:.1} ms gathering what changed, {:.1} ms making copies ready, {:.1} ms taking the bytes, {:.1} ms recording the list",
+            card_before[0],
+            card_before[1],
+            card_before[2],
+            card_before[3]
+        );
+    }
+    if card_parts.iter().sum::<f64>() > 0.0 {
+        tracing::info!(
+            "the part for copies in the card's memory, per frame: {:.1} ms declaring writes through picked views, {:.1} ms the lists' declared writes, {:.1} ms planning the card copies' passes",
+            card_parts[0],
+            card_parts[1],
+            card_parts[2]
+        );
     }
     if by_range > 0.0 {
         tracing::info!(
