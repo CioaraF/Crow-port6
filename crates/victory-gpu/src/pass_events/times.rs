@@ -120,7 +120,11 @@ impl Times {
     pub(crate) fn inline_end(&mut self, list: &ID3D12GraphicsCommandList) {
         self.inline = self.inline.saturating_sub(1);
         if self.inline == 0 {
-            let name = if self.pipeline.is_empty() { "title: before its first pipeline".to_owned() } else { self.pipeline.clone() };
+            let name = if self.pipeline.is_empty() {
+                "title: before its first pipeline".to_owned()
+            } else {
+                self.pipeline.clone()
+            };
             self.switch_to(list, name);
         }
     }
@@ -133,7 +137,9 @@ impl Times {
 
     /// The innermost of the title's events open in `list` ends.
     pub(crate) fn end(&mut self, list: &ID3D12GraphicsCommandList) {
-        let Some((name, begun)) = self.open.pop() else { return };
+        let Some((name, begun)) = self.open.pop() else {
+            return;
+        };
         if begun == u32::MAX {
             return;
         }
@@ -152,7 +158,9 @@ impl Times {
             && let Some((heap, back)) = &self.kept
         {
             // SAFETY: an open list, our heap and read-back buffer, `next` slots written.
-            unsafe { list.ResolveQueryData(heap, D3D12_QUERY_TYPE_TIMESTAMP, 0, self.next, back, 0) };
+            unsafe {
+                list.ResolveQueryData(heap, D3D12_QUERY_TYPE_TIMESTAMP, 0, self.next, back, 0)
+            };
             self.resolved = self.next;
         }
     }
@@ -166,7 +174,10 @@ impl Times {
         {
             let n = self.resolved as usize;
             let mut at: *mut std::ffi::c_void = std::ptr::null_mut();
-            let range = D3D12_RANGE { Begin: 0, End: n * 8 };
+            let range = D3D12_RANGE {
+                Begin: 0,
+                End: n * 8,
+            };
             // SAFETY: our read-back buffer, mapped for reading the resolved slots.
             if unsafe { back.Map(0, Some(&range), Some(&mut at)) }.is_ok() && !at.is_null() {
                 // SAFETY: `n` ticks were resolved there and the card is done with them.
@@ -200,24 +211,44 @@ fn make() -> Option<(ID3D12QueryHeap, ID3D12Resource)> {
     let device = &crate::host::host()?.device;
     let mut heap: Option<ID3D12QueryHeap> = None;
     let mut back: Option<ID3D12Resource> = None;
-    let readback = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() };
+    let readback = D3D12_HEAP_PROPERTIES {
+        Type: D3D12_HEAP_TYPE_READBACK,
+        ..Default::default()
+    };
     let desc = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
         Width: u64::from(SLOTS) * 8,
         Height: 1,
         DepthOrArraySize: 1,
         MipLevels: 1,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
         ..Default::default()
     };
     // SAFETY: plain object creation.
     unsafe {
         device
-            .CreateQueryHeap(&D3D12_QUERY_HEAP_DESC { Type: D3D12_QUERY_HEAP_TYPE_TIMESTAMP, Count: SLOTS, NodeMask: 0 }, &mut heap)
+            .CreateQueryHeap(
+                &D3D12_QUERY_HEAP_DESC {
+                    Type: D3D12_QUERY_HEAP_TYPE_TIMESTAMP,
+                    Count: SLOTS,
+                    NodeMask: 0,
+                },
+                &mut heap,
+            )
             .ok()?;
         device
-            .CreateCommittedResource(&readback, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut back)
+            .CreateCommittedResource(
+                &readback,
+                D3D12_HEAP_FLAG_NONE,
+                &desc,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                None,
+                &mut back,
+            )
             .ok()?;
     }
     Some((heap?, back?))
@@ -242,12 +273,27 @@ pub(crate) fn name(metadata: u32, data: &[u8]) -> String {
 }
 
 fn utf16(data: &[u8]) -> String {
-    let units: Vec<u16> = data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0).take(96).collect();
+    let units: Vec<u16> = data
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .take_while(|&u| u != 0)
+        .take(96)
+        .collect();
     String::from_utf16_lossy(&units)
 }
 
 fn ansi(data: &[u8]) -> String {
-    data.iter().take_while(|&&b| b != 0).take(96).map(|&b| if b.is_ascii_graphic() || b == b' ' { b as char } else { '?' }).collect()
+    data.iter()
+        .take_while(|&&b| b != 0)
+        .take(96)
+        .map(|&b| {
+            if b.is_ascii_graphic() || b == b' ' {
+                b as char
+            } else {
+                '?'
+            }
+        })
+        .collect()
 }
 
 fn pix(data: &[u8]) -> String {
@@ -259,7 +305,11 @@ fn pix(data: &[u8]) -> String {
         }
         let info = u64::from_le_bytes(data[at..at + 8].try_into().unwrap_or_default());
         let rest = &data[at + 8..];
-        let text = if info >> 54 & 1 == 1 { ansi(rest) } else { utf16(rest) };
+        let text = if info >> 54 & 1 == 1 {
+            ansi(rest)
+        } else {
+            utf16(rest)
+        };
         if text.chars().filter(|c| c.is_alphanumeric()).count() >= 2 && !text.contains('?') {
             return text;
         }
@@ -272,17 +322,32 @@ pub(crate) fn line(frames: f64) {
     if !on() || frames <= 0.0 {
         return;
     }
-    let Some(totals) = TOTALS.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
-    let Some(host) = crate::host::host() else { return };
+    let Some(totals) = TOTALS.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+        return;
+    };
+    let Some(host) = crate::host::host() else {
+        return;
+    };
     // SAFETY: a plain query of our queue.
-    let Ok(frequency) = (unsafe { host.direct_queue().GetTimestampFrequency() }) else { return };
+    let Ok(frequency) = (unsafe { host.direct_queue().GetTimestampFrequency() }) else {
+        return;
+    };
     let per_ms = frequency as f64 / 1000.0;
-    let mut sums: Vec<(String, u64, u64)> = totals.into_iter().map(|(name, (ticks, n))| (name, ticks, n)).collect();
+    let mut sums: Vec<(String, u64, u64)> = totals
+        .into_iter()
+        .map(|(name, (ticks, n))| (name, ticks, n))
+        .collect();
     sums.sort_by(|a, b| b.1.cmp(&a.1));
     let shown: Vec<String> = sums
         .iter()
         .take(40)
-        .map(|(name, ticks, n)| format!("{:.2} ms {:.1}x {name}", *ticks as f64 / per_ms / frames, *n as f64 / frames))
+        .map(|(name, ticks, n)| {
+            format!(
+                "{:.2} ms {:.1}x {name}",
+                *ticks as f64 / per_ms / frames,
+                *n as f64 / frames
+            )
+        })
         .collect();
     // By kind: the title's draws, its dispatches, our work in its lists, our lists, the rest.
     let mut kinds = [0u64; 5];
@@ -309,5 +374,8 @@ pub(crate) fn line(frames: f64) {
         ms(kinds[3]),
         ms(kinds[4])
     );
-    tracing::info!("the card's time per frame by run (VICTORY_EVENT_TIMES), costliest first: {}", shown.join(" | "));
+    tracing::info!(
+        "the card's time per frame by run (VICTORY_EVENT_TIMES), costliest first: {}",
+        shown.join(" | ")
+    );
 }

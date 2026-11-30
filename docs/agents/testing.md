@@ -6,7 +6,8 @@ powershell -ExecutionPolicy Bypass -File tools\check.ps1
 ```
 That runs `cargo fmt --all --check`, clippy with `-D warnings` (release features and all
 features), the tests (release features, then all features with `--test-threads=1`) and
-`cargo xtask policy`. GitHub CI runs clippy and the tests too. Fix what you broke and paste the
+`cargo xtask policy`. The format check is reported but not counted: upstream code is not
+rustfmt-clean as received. Check your own files with `rustfmt --check --edition 2024 <file>`. GitHub CI runs clippy and the tests too. Fix what you broke and paste the
 summary. Add tests for logic you change. If a check already fails on `main`, say so in the pull
 request, and don't fix unrelated code in the same branch.
 

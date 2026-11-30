@@ -132,8 +132,8 @@ crash dumps, D3D12 debug hooks and extra profilers:
    `powershell -ExecutionPolicy Bypass -File tools\get-amd-fsr.ps1`.
    NVIDIA DLSS / Streamline is also supported. Set `CROW_STREAMLINE_DIR`, or place
    `sl.interposer.dll` and friends where `crow-victory play` tells you.
-3. **Make the shaders once per build.** Run `Play-Crow-Victory.cmd preload`. This is long the
-   first time; it resumes if interrupted.
+3. **Make the shaders once per build.** Run `Play-Crow-Victory.cmd preload`. It makes about 27,600 pipelines, which took 35-45
+   minutes on the tested PC; it resumes if interrupted.
 4. **Play:** double-click `Play-Crow-Victory.cmd`. The first start of a new build restarts the
    game once by itself (a warm-up).
 

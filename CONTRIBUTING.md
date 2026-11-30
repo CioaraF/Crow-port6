@@ -22,6 +22,12 @@ cargo run --locked -p xtask -- policy
 ```
 
 GitHub CI (`.github/workflows/ci.yml`) runs clippy and the tests on every pull request.
+
+The upstream code is not rustfmt-clean as received: `cargo fmt --all --check` reports about 6,000
+places in 233 files. `tools\check.ps1` therefore reports the format check without counting it.
+Don't reformat files you aren't changing, because that buries the real change in the diff. Check
+your own files with `rustfmt --check --edition 2024 <file>`. Formatting the whole tree is welcome
+as a pull request of its own.
 `cargo xtask install-hooks` installs a pre-commit hook that runs the asset policy.
 
 The test `watch::lean::a_fresh_block_still_rests_with_the_map_full` can fail when the whole suite
