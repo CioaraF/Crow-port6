@@ -245,6 +245,11 @@ const ITEMS: &[Item] = &[
           "DLAA renders at native resolution with DLSS anti-aliasing. Needs an RTX card and NVIDIA's files."]),
     Item::new(GRAPHICS, "VICTORY_DLSS_PRESET", "DLSS model preset", &[("", "Chosen by DLSS"), ("k", "K"), ("j", "J"), ("m", "M"), ("l", "L")],
         &["Which DLSS model preset is used. Default lets the installed DLSS version choose."]),
+    // Series S with DLSS off (`apps\victory\src\play.rs`, `FSR_MODES`): the scene under FidelityFX.
+    Item::new(GRAPHICS, "VICTORY_MENU_FSR", "FSR scale (Series S, DLSS off)", &[("quality", "1280 x 720 (game's own FSR)"), ("balanced", "1113 x 626 (AMD FSR)"), ("performance", "960 x 540 (AMD FSR, fastest)")],
+        &["With DLSS off on Series S: the render resolution upscaled to 1920 x 1080.",
+          "720: the game's own upscaler. 626 and 540: AMD's PC FSR in its place.",
+          "FSR 3 frame generation runs with all three."]),
     // Not "Render and output resolution": with DLSS on, the game renders below the output.
     // Series X's; in its place on Series S, the render resolution below (`Menu::hidden`).
     Item::new(GRAPHICS, X_RES, "Resolution", &[("1440", "2560 x 1440"), ("1080to1440", "1920 x 1080 upscaled to 1440p"), ("4k", "3840 x 2160")],
@@ -372,7 +377,8 @@ enum Row {
 /// Whether item `i` is left out: the resolution row of the console not picked
 /// (`series_s`: Series S is).
 fn hidden(i: usize, series_s: bool) -> bool {
-    ITEMS.get(i).is_some_and(|item| item.var == if series_s { X_RES } else { S_RES })
+    // (FSR scale: Series S only, as its render resolution.)
+    ITEMS.get(i).is_some_and(|item| if series_s { item.var == X_RES } else { item.var == S_RES || item.var == "VICTORY_MENU_FSR" })
 }
 
 /// The list's rows in order: each group's heading before its items, a blank, the actions
@@ -662,6 +668,8 @@ impl Unset {
                 "720" => return "1280 x 720".to_owned(),
                 size => size.to_owned(),
             },
+            // (The launcher's default: the game's own 1280 x 720.)
+            "VICTORY_MENU_FSR" => "quality".to_owned(),
             "VICTORY_MENU_CONSOLE" => (if self.series_s { "series-s" } else { "series-x" }).to_owned(),
             "VICTORY_MENU_FRAMEGEN" => if self.framegen > 1 { self.framegen.to_string() } else { "0".to_owned() },
             "VICTORY_MENU_FG_TYPE" => match self.fg_kind {

@@ -162,6 +162,11 @@ const RESOLUTIONS: [&str; 1] = ["4k"];
 /// choice gives way to the option's (`4k`).
 const RETIRED_RESOLUTIONS: [&str; 3] = ["1080", "1440", "1080to1440"];
 const DLSS_MODES: [&str; 5] = ["off", "dlaa", "quality", "balanced", "performance"];
+/// Series S with DLSS off: the scene's size under FidelityFX (`VICTORY_MENU_FSR`). quality is
+/// the console's own 1280x720, which the title's own FidelityFX takes; smaller sizes are
+/// upscaled by AMD's PC FSR in its place (`VICTORY_FSR_UPSCALE`), as the title's divides by
+/// zero at them.
+const FSR_MODES: [&str; 3] = ["quality", "balanced", "performance"];
 /// The Series S scene heights the F1 menu offers and the DLSS mode of each: the picture
 /// is 1920x1080, the scene that mode's share of it (720: the game's own size, and what
 /// it stays at without DLSS: the title's own FidelityFX path from 540 stopped it at the
@@ -202,6 +207,11 @@ pub(crate) struct Play {
     /// `fidelityfx` folder beside this program) and, on Series X, DLSS.
     #[arg(long, default_value = "auto", value_parser = FG_TYPES)]
     fg_type: String,
+    /// Series S with DLSS off: the scene's size, upscaled by FidelityFX. quality: 1280x720
+    /// (the title's own), balanced: about 1114x626, performance: 960x540 (AMD's PC FSR for
+    /// these two).
+    #[arg(long, default_value = "quality", value_parser = FSR_MODES)]
+    fsr: String,
     /// Frames a second at most (30: the title's own rate; 1000: no cap).
     #[arg(long, default_value_t = 1000, value_parser = clap::value_parser!(u32).range(1..=1000))]
     fps: u32,
@@ -434,10 +444,22 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
             set("VICTORY_TEXTURE_ROOM_PERCENT", if framegen { "80" } else { "86" });
         }
     }
+    // Series S with DLSS off: FidelityFX upscales, at the menu's GAME FSR size; below the
+    // console's own (quality) AMD's PC FSR takes the title's upscalings, and the title's
+    // renderer is patched to that scale. FSR 3 frame generation runs with either.
+    let fsr = saved("VICTORY_MENU_FSR").filter(|m| FSR_MODES.contains(m)).unwrap_or(&o.fsr);
+    let game_fsr = series_s && !dlss_on;
+    // (quality is the game as it is: no switch, unless FSR 3 frame generation runs, below.)
+    if game_fsr && fsr != "quality" {
+        set("VICTORY_DLSS_MODE", fsr);
+        set("VICTORY_FSR_PATH", "1");
+        set("VICTORY_FSR_UPSCALE", "1");
+    }
+    let fsr_framegen_runs = game_fsr && fg_type != "dlss";
     // Frame generation chosen (on, or made ready) and DLSS not running, which both kinds need
     // here: neither is asked for, as before, and the layer is told why, for its notice and F1's
     // row, as the start says it (`framegen_said`). It was dropped with no word before.
-    if (framegen || o.framegen_ready && !o.no_framegen_ready) && !dlss_on {
+    if (framegen || o.framegen_ready && !o.no_framegen_ready) && !dlss_on && !fsr_framegen_runs {
         use victory_hle::streamline::{DLSS_G_FILES, FgOff};
         let why = if dlss == "off" { FgOff::DlssOff } else { FgOff::NvidiaFiles(DLSS_G_FILES[0]) };
         set(FgOff::SWITCH, &why.switch_value());
@@ -448,8 +470,14 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     // Only with DLSS on: it never runs without DLSS's upscaling, and made ready without it (the
     // title's FidelityFX then left with AMD's files) the title stopped during the boot screens
     // (a check, 0x80000003, or exit code 3; #331, #459: --no-framegen-ready avoided it).
-    if dlss_on && fg_type != "dlss" && (framegen || o.framegen_ready && !o.no_framegen_ready) {
+    if (dlss_on || fsr_framegen_runs) && fg_type != "dlss" && (framegen || o.framegen_ready && !o.no_framegen_ready) {
         set("VICTORY_FSR_FRAMEGEN", "1");
+        // Without DLSS frame generation reads the title's FidelityFX path, at the Series S's own
+        // scene size unless GAME FSR set another (unset, it would be the output's, and the
+        // title stops on a check at the start).
+        if !dlss_on && !s.contains_key("VICTORY_DLSS_MODE") {
+            s.insert("VICTORY_DLSS_MODE".to_owned(), "quality".to_owned());
+        }
         if fg_type == "fsr" {
             s.remove("VICTORY_FRAMEGEN");
         }
@@ -480,6 +508,7 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     set("VICTORY_MENU_DLSS", if dlss_on { dlss } else { "off" });
     set("VICTORY_MENU_FRAMEGEN", &framegen_x.unwrap_or(0).to_string());
     set("VICTORY_MENU_FG_TYPE", fg_type);
+    set("VICTORY_MENU_FSR", fsr);
     set("VICTORY_MENU_FPS", &fps.to_string());
     (s, series_s)
 }
@@ -743,7 +772,7 @@ pub(crate) fn prepare(o: &Play) -> Result<Ready> {
     }
     // FSR 3 made ready: AMD's files, asked for only where they would be used (FSR 3 chosen,
     // or a card without DLSS Frame Generation).
-    if s.contains_key("VICTORY_FSR_FRAMEGEN") {
+    if s.contains_key("VICTORY_FSR_FRAMEGEN") || s.contains_key("VICTORY_FSR_UPSCALE") {
         let mut used = false;
         if fidelityfx_dir(&here).is_none() {
             let chosen = s.get("VICTORY_MENU_FG_TYPE").is_some_and(|t| t == "fsr");
@@ -894,10 +923,38 @@ mod tests {
             framegen_ready: false,
             no_framegen_ready: false,
             fg_type: "auto".to_owned(),
+            fsr: "quality".to_owned(),
             fps: 1000,
             more: Vec::new(),
             preload: false,
         }
+    }
+
+    /// Series S with DLSS off: GAME FSR sets the scene's size; below quality AMD's PC FSR
+    /// takes the upscalings, and FSR 3 frame generation runs without DLSS.
+    #[test]
+    fn series_s_game_fsr_sets_the_scene_and_lets_fsr_frame_generation_run() {
+        let menu = parse_menu(
+            "VICTORY_MENU_CONSOLE=series-s\r\nVICTORY_MENU_DLSS=off\r\nVICTORY_MENU_FSR=performance\r\n\
+             VICTORY_MENU_FG_TYPE=fsr\r\nVICTORY_MENU_FRAMEGEN=2\r\n",
+        );
+        let (s, series_s) = settings(&options(), &menu, Some(Path::new("x")));
+        let get = |k: &str| s.get(k).map(String::as_str);
+        assert!(series_s);
+        assert_eq!(get("VICTORY_DLSS"), None);
+        assert_eq!((get("VICTORY_DLSS_MODE"), get("VICTORY_FSR_PATH"), get("VICTORY_FSR_UPSCALE")), (Some("performance"), Some("1"), Some("1")));
+        assert_eq!((get("VICTORY_FSR_FRAMEGEN"), get("VICTORY_FRAMEGEN_X")), (Some("1"), Some("2")));
+        assert_eq!((get("VICTORY_MENU_FSR"), get("VICTORY_MENU_FRAMEGEN")), (Some("performance"), Some("2")));
+        // quality: the title's own FidelityFX, no patch and no AMD upscaler
+        let menu = parse_menu("VICTORY_MENU_CONSOLE=series-s\r\nVICTORY_MENU_DLSS=off\r\nVICTORY_MENU_FG_TYPE=fsr\r\nVICTORY_MENU_FRAMEGEN=2\r\n");
+        let (s, _) = settings(&options(), &menu, Some(Path::new("x")));
+        assert_eq!(s.get("VICTORY_DLSS_MODE").map(String::as_str), Some("quality"));
+        assert_eq!(s.get("VICTORY_FSR_FRAMEGEN").map(String::as_str), Some("1"));
+        assert_eq!((s.get("VICTORY_FSR_PATH"), s.get("VICTORY_FSR_UPSCALE")), (None, None));
+        // Series X keeps needing DLSS for any frame generation
+        let menu = parse_menu("VICTORY_MENU_DLSS=off\r\nVICTORY_MENU_FG_TYPE=fsr\r\nVICTORY_MENU_FRAMEGEN=2\r\n");
+        let (s, _) = settings(&options(), &menu, Some(Path::new("x")));
+        assert_eq!((s.get("VICTORY_FSR_FRAMEGEN"), s.get("VICTORY_FSR_UPSCALE")), (None, None));
     }
 
     #[test]

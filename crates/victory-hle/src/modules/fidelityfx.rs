@@ -225,7 +225,7 @@ extern "C" fn ffxCreateContext(context: *mut *mut c_void, desc: *mut Header, mem
             made_render = ?fitted.max_render,
             made_output = ?fitted.max_output,
             code,
-            "FidelityFX: the title's upscaler made at a size its shipping FSR4 accepts; DLSS upscales to the size asked"
+            "FidelityFX: the title's upscaler made at a size its shipping FSR4 accepts; DLSS or AMD's FSR upscales to the size asked"
         );
         code
     } else {
@@ -239,7 +239,7 @@ extern "C" fn ffxCreateContext(context: *mut *mut c_void, desc: *mut Header, mem
                 code,
                 max_render = ?asked.max_render,
                 max_output = ?asked.max_output,
-                "FidelityFX: the title's own upscaler was not made at these sizes (its shipping FSR4 takes 1280x720 or 1920x1080 in, 1920x1080 out): with frame generation at another output size, set VICTORY_DLSS=1 as well; the title fails at its first upscaling without an upscaler"
+                "FidelityFX: the title's own upscaler was not made at these sizes (its shipping FSR4 takes 1280x720 or 1920x1080 in, 1920x1080 out): at other sizes set VICTORY_DLSS=1 or VICTORY_FSR_UPSCALE=1 as well; the title fails at its first upscaling without an upscaler"
             );
         }
         return code;
@@ -314,7 +314,7 @@ extern "C" fn ffxDispatch(context: *mut *mut c_void, desc: *mut Header) -> u32 {
     first_dispatch(&d, &created);
     let up = upscale(&d, &created, handle);
     match streamline::upscale(&up) {
-        Taken::Dlss => OK,
+        Taken::Dlss | Taken::Fsr => OK,
         Taken::Noted => own(),
         Taken::No(why) if created.clamped => {
             // The title's FidelityFX on a context made for 1080p at the

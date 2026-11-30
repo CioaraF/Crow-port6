@@ -8,9 +8,18 @@
 //!   Frame Generation is given), so that one frame is generated between each
 //!   two the title renders. With `VICTORY_FRAMEGEN=1` as well, DLSS Frame
 //!   Generation is used where it runs, this where it does not; never both.
-//! - `VICTORY_FIDELITYFX_DIR`: the folder of `amd_fidelityfx_loader_dx12.dll`
-//!   and `amd_fidelityfx_framegeneration_dx12.dll` (AMD's signed DLLs of the
-//!   FidelityFX SDK's `bin`; default: a `fidelityfx` folder beside our exe).
+//! - `VICTORY_FSR_UPSCALE=1`: AMD's PC FSR upscaler (the FidelityFX API's
+//!   upscale effect) takes the title's upscale dispatches where DLSS does not,
+//!   at the scene size `VICTORY_DLSS_MODE` patches in: the title's own (its
+//!   shipping FSR4 of the console) takes only a 1280x720 scene for a 1920x1080
+//!   output, and the title divides by zero at its first upscaling at any
+//!   other size.
+//! - `VICTORY_FSR_SHARPNESS=0..1`: with that, FidelityFX's sharpening after the
+//!   upscaling (0, the default: none, as the title's own).
+//! - `VICTORY_FIDELITYFX_DIR`: the folder of `amd_fidelityfx_loader_dx12.dll`,
+//!   `amd_fidelityfx_framegeneration_dx12.dll` and
+//!   `amd_fidelityfx_upscaler_dx12.dll` (AMD's signed DLLs of the FidelityFX
+//!   SDK's `signedbin`; default: a `fidelityfx` folder beside our exe).
 //!
 //! Anything missing (the folder, a signature, the swap chain) leaves our plain
 //! present as it was, with a warning in the log. Like DLSS Frame Generation,
@@ -33,10 +42,13 @@ use super::{Library, plan};
 
 pub(super) const LOADER: &str = "amd_fidelityfx_loader_dx12.dll";
 pub(super) const FRAMEGEN: &str = "amd_fidelityfx_framegeneration_dx12.dll";
+const UPSCALER: &str = "amd_fidelityfx_upscaler_dx12.dll";
 
 // Structure types (ffx_api.h, ffx_framegeneration.h, ffx_api_dx12.h,
 // ffx_api_framegeneration_dx12.h of FidelityFX SDK 2.x).
 const CREATE_BACKEND_DX12: u64 = 0x0000_0002;
+const CREATE_UPSCALE: u64 = 0x0001_0000;
+const DISPATCH_UPSCALE: u64 = 0x0001_0001;
 const CREATE_FRAMEGENERATION: u64 = 0x0002_0001;
 const CONFIGURE_FRAMEGENERATION: u64 = 0x0002_0002;
 const DISPATCH_PREPARE_V2: u64 = 0x0002_000c;
@@ -243,15 +255,61 @@ struct PrepareV2 {
     camera_forward: [f32; 3],
 }
 
+/// `ffxCreateContextDescUpscale`: flags (the title's own, the same API),
+/// largest render and output sizes, a message callback.
+#[repr(C)]
+struct CreateUpscale {
+    header: Header,
+    flags: u32,
+    max_render_size: Dims,
+    max_upscale_size: Dims,
+    message: Option<Message>,
+}
+
+type Message = unsafe extern "C" fn(kind: u32, text: *const u16);
+
+/// `ffxDispatchDescUpscale` (laid out as the title's, which is the same API).
+#[repr(C)]
+struct DispatchUpscale {
+    header: Header,
+    command_list: *mut c_void,
+    color: Resource,
+    depth: Resource,
+    motion_vectors: Resource,
+    exposure: Resource,
+    reactive: Resource,
+    transparency_and_composition: Resource,
+    output: Resource,
+    jitter_offset: Floats,
+    motion_vector_scale: Floats,
+    render_size: Dims,
+    upscale_size: Dims,
+    enable_sharpening: bool,
+    sharpness: f32,
+    frame_time_delta: f32,
+    pre_exposure: f32,
+    reset: bool,
+    camera_near: f32,
+    camera_far: f32,
+    camera_fov_angle_vertical: f32,
+    view_space_to_meters_factor: f32,
+    flags: u32,
+}
+
+const _: () = assert!(size_of::<Resource>() == 0x30);
+const _: () = assert!(size_of::<CreateUpscale>() == 0x30);
+const _: () = assert!(size_of::<DispatchUpscale>() == 0x1b0);
+
 type Context = *mut c_void;
 type Create = unsafe extern "C" fn(context: *mut Context, desc: *mut Header, memory: *const c_void) -> u32;
 type Destroy = unsafe extern "C" fn(context: *mut Context, memory: *const c_void) -> u32;
 type Configure = unsafe extern "C" fn(context: *mut Context, desc: *const Header) -> u32;
 type Dispatch = unsafe extern "C" fn(context: *mut Context, desc: *const Header) -> u32;
 
-/// The loader's exports.
+/// The loader's exports, and the effects loaded (the loader finds them in).
 struct Ffx {
-    _framegen: Library,
+    _framegen: Option<Library>,
+    _upscaler: Option<Library>,
     _loader: Library,
     create: Create,
     destroy: Destroy,
@@ -260,6 +318,10 @@ struct Ffx {
 }
 
 static FFX: OnceLock<Ffx> = OnceLock::new();
+/// Frame generation's DLL is in (and asked).
+static FG_LOADED: AtomicBool = AtomicBool::new(false);
+/// The upscaler's DLL is in (and asked): it takes the title's upscalings.
+static UPSCALER_LOADED: AtomicBool = AtomicBool::new(false);
 /// Our swap chain is FidelityFX's frame interpolation swap chain.
 static SWAP_CHAIN: AtomicBool = AtomicBool::new(false);
 /// Frame generation ran on the last present.
@@ -314,22 +376,39 @@ pub(crate) fn dir_from_env() -> PathBuf {
     }
 }
 
-/// Loads AMD's DLLs from `dir` (signatures checked first); whether they are in.
-pub(crate) fn init(dir: &Path) -> bool {
-    match load(dir) {
+/// `VICTORY_FSR_UPSCALE=1`.
+pub(crate) fn upscale_asked_from_env() -> bool {
+    std::env::var("VICTORY_FSR_UPSCALE").is_ok_and(|v| v.trim() == "1")
+}
+
+/// Loads AMD's loader and the effects asked (frame generation, the upscaler)
+/// from `dir`, signatures checked first; which of the two are in.
+pub(crate) fn init(dir: &Path, framegen: bool, upscaler: bool) -> (bool, bool) {
+    if !framegen && !upscaler {
+        return (false, false);
+    }
+    match load(dir, framegen, upscaler) {
         Ok(ffx) => {
+            let got = (ffx._framegen.is_some(), ffx._upscaler.is_some());
             let _ = FFX.set(ffx);
-            tracing::info!(folder = %dir.display(), "FSR 3 frame generation: AMD's FidelityFX DLLs loaded (signatures valid)");
-            true
+            FG_LOADED.store(got.0, Release);
+            UPSCALER_LOADED.store(got.1, Release);
+            if got.0 {
+                tracing::info!(folder = %dir.display(), "FSR 3 frame generation: AMD's FidelityFX DLLs loaded (signatures valid)");
+            }
+            if got.1 {
+                tracing::info!(folder = %dir.display(), "FSR upscaling: AMD's FidelityFX upscaler loaded (signature valid); it takes the title's upscalings");
+            }
+            got
         }
         Err(why) => {
-            tracing::warn!(folder = %dir.display(), "FSR 3 frame generation: {why}; it stays off");
-            false
+            tracing::warn!(folder = %dir.display(), "FidelityFX: {why}; FSR 3 frame generation and FSR upscaling stay off");
+            (false, false)
         }
     }
 }
 
-fn load(dir: &Path) -> Result<Ffx, String> {
+fn load(dir: &Path, framegen: bool, upscaler: bool) -> Result<Ffx, String> {
     use windows_sys::Win32::System::LibraryLoader::{
         GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
     };
@@ -350,8 +429,19 @@ fn load(dir: &Path) -> Result<Ffx, String> {
         }
         Ok(Library(module))
     };
-    // The effect first, by its full path: the loader then finds it in.
-    let framegen = open(FRAMEGEN)?;
+    // The effects first, by their full paths: the loader then finds them in.
+    // One that fails leaves the other.
+    let effect = |asked: bool, name: &str, what: &str| -> Option<Library> {
+        if !asked {
+            return None;
+        }
+        open(name).map_err(|why| tracing::warn!(folder = %dir.display(), "{what}: {why}; it stays off")).ok()
+    };
+    let framegen = effect(framegen, FRAMEGEN, "FSR 3 frame generation");
+    let upscaler = effect(upscaler, UPSCALER, "FSR upscaling");
+    if framegen.is_none() && upscaler.is_none() {
+        return Err("no FidelityFX effect asked loaded".into());
+    }
     let loader = open(LOADER)?;
     let module = loader.0;
     let find = |name: &CStr| {
@@ -373,13 +463,20 @@ fn load(dir: &Path) -> Result<Ffx, String> {
         dispatch: get!(c"ffxDispatch", Dispatch),
         _loader: loader,
         _framegen: framegen,
+        _upscaler: upscaler,
     })
 }
 
 /// Whether the title's upscalings are to be noted for us: the DLLs are in and
 /// DLSS Frame Generation does not have the presents.
 pub(crate) fn noting() -> bool {
-    FFX.get().is_some() && !super::FG_READY.load(Acquire)
+    FG_LOADED.load(Acquire) && !super::FG_READY.load(Acquire)
+}
+
+/// Whether AMD's FSR upscaler is to take the title's upscalings
+/// (`VICTORY_FSR_UPSCALE=1`, its DLL in, DLSS not upscaling).
+pub(crate) fn upscaling() -> bool {
+    UPSCALER_LOADED.load(Acquire)
 }
 
 /// Whether the presents go through FidelityFX's swap chain (frame generation
@@ -404,6 +501,9 @@ pub(crate) fn swap_chain(
     desc: &DXGI_SWAP_CHAIN_DESC1,
 ) -> Option<IDXGISwapChain3> {
     let ffx = FFX.get()?;
+    if !FG_LOADED.load(Acquire) {
+        return None;
+    }
     if super::FG_READY.load(Acquire) {
         tracing::info!("FSR 3 frame generation stays off: DLSS Frame Generation runs on this card");
         return None;
@@ -558,6 +658,7 @@ pub(crate) fn before_present(
     if !line {
         once!(warn, "FSR 3 frame generation: the line of submissions did not start; frame generation stays off");
     }
+    super::cycle_framegen();
     let wanted = super::framegen_wanted() != 0 && line;
     let fresh = if wanted { super::fresh_inputs() } else { None };
     // The context, made at the first upscaling (its sizes are the title's)
@@ -752,6 +853,138 @@ fn create_flags(camera: &plan::Camera, format: DXGI_FORMAT) -> u32 {
         flags |= FG_HIGH_DYNAMIC_RANGE;
     }
     flags
+}
+
+/// Our upscaler context and what it was made for: largest render size,
+/// output size, the title's creation flags.
+struct Upscaler {
+    context: Box<Context>,
+    render: [u32; 2],
+    output: [u32; 2],
+    flags: u32,
+}
+
+// SAFETY: a FidelityFX context, used under the lock by one thread at a time.
+unsafe impl Send for Upscaler {}
+
+static UPSCALER_CONTEXT: Mutex<Option<Upscaler>> = Mutex::new(None);
+/// Our upscaler context could not be made for these sizes and flags.
+static UPSCALER_REFUSED: Mutex<Option<([u32; 2], [u32; 2], u32)>> = Mutex::new(None);
+
+/// What FidelityFX says (warnings, errors): the first 32 lines, in the log.
+unsafe extern "C" fn upscaler_message(kind: u32, text: *const u16) {
+    static SAID: AtomicU64 = AtomicU64::new(0);
+    if text.is_null() || SAID.fetch_add(1, Relaxed) >= 32 {
+        return;
+    }
+    // SAFETY: a NUL-terminated wide string of FidelityFX's, read up to 1024 characters.
+    let len = (0..1024).take_while(|&i| unsafe { *text.add(i) } != 0).count();
+    // SAFETY: as above, `len` characters.
+    let text = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len) });
+    tracing::warn!(kind, "FSR upscaling: FidelityFX says: {text}");
+}
+
+/// `VICTORY_FSR_SHARPNESS=0..1` (0: no sharpening).
+fn sharpness() -> f32 {
+    static SHARPNESS: OnceLock<f32> = OnceLock::new();
+    *SHARPNESS.get_or_init(|| {
+        std::env::var("VICTORY_FSR_SHARPNESS").ok().and_then(|v| v.trim().parse::<f32>().ok()).map_or(0.0, |s| s.clamp(0.0, 1.0))
+    })
+}
+
+/// AMD's FSR upscaling in place of the title's, recorded into `list` (open):
+/// `textures` (colour, depth, motion vectors, exposure, reactive mask, -,
+/// output; host textures in the D3D12 states they are in, and left in) at the
+/// title's camera, which is in FidelityFX's own terms (the title's upscaler is
+/// the same API). The context is made at the first one and again when the
+/// sizes or flags change. Whether the context was made anew.
+pub(crate) fn upscale(
+    list: &ID3D12GraphicsCommandList,
+    textures: &super::Textures,
+    camera: &plan::Camera,
+    pre_exposure: f32,
+    frame_ms: f32,
+) -> Result<bool, String> {
+    use super::{COLOUR, DEPTH, EXPOSURE, MOTION, OUTPUT, REACTIVE};
+    let ffx = FFX.get().filter(|_| upscaling()).ok_or("the FidelityFX upscaler is not loaded")?;
+    let mut guard = UPSCALER_CONTEXT.lock().unwrap_or_else(|e| e.into_inner());
+    let (render, output, flags) = (camera.render, camera.output, camera.flags);
+    let stale = guard.as_ref().is_some_and(|u| u.render[0] < render[0] || u.render[1] < render[1] || u.output != output || u.flags != flags);
+    if stale {
+        // (Everything sent so far is waited for: what was recorded with the
+        // old context has run.)
+        crate::host::settle_now(crate::host::WHY_SYNC);
+        if let Some(mut old) = guard.take() {
+            // SAFETY: our context, used by nothing in flight.
+            unsafe { (ffx.destroy)(&mut *old.context, std::ptr::null()) };
+        }
+        tracing::info!(render = ?render, output = ?output, flags = format_args!("{flags:#x}"), "FSR upscaling: its context is made again for other sizes");
+    }
+    let mut made = false;
+    if guard.is_none() {
+        let mut refused = UPSCALER_REFUSED.lock().unwrap_or_else(|e| e.into_inner());
+        if *refused == Some((render, output, flags)) {
+            return Err("the context was not made for these sizes".into());
+        }
+        // SAFETY: an open list of a live device.
+        let mut device: Option<ID3D12Device> = None;
+        // SAFETY: as above, a place for the answer.
+        unsafe { list.GetDevice(&mut device) }.map_err(|e| format!("no device of the list: {e}"))?;
+        let device = device.ok_or("no device of the list")?;
+        let mut backend = CreateBackend { header: Header::new(CREATE_BACKEND_DX12), device: device.as_raw() };
+        let mut create = CreateUpscale {
+            header: Header::new(CREATE_UPSCALE),
+            flags,
+            max_render_size: render.into(),
+            max_upscale_size: output.into(),
+            message: Some(upscaler_message),
+        };
+        create.header.next = (&raw mut backend).cast();
+        let mut context: Box<Context> = Box::new(std::ptr::null_mut());
+        // SAFETY: filled descriptions that live through the call.
+        let code = unsafe { (ffx.create)(&mut *context, (&raw mut create).cast(), std::ptr::null()) };
+        if code != OK || context.is_null() {
+            *refused = Some((render, output, flags));
+            return Err(format!("its context was not made (code {code}) for a {render:?} render, {output:?} output, flags {flags:#x}"));
+        }
+        tracing::info!(render = ?render, output = ?output, flags = format_args!("{flags:#x}"), sharpness = sharpness(), "FSR upscaling: its context was made");
+        *guard = Some(Upscaler { context, render, output, flags });
+        made = true;
+    }
+    let upscaler = guard.as_mut().expect("made above");
+    let texture = |i: usize| textures[i].as_ref().map_or(Resource::NONE, |(t, state)| Resource::texture(t, *state));
+    let sharpness = sharpness();
+    let mut dispatch = DispatchUpscale {
+        header: Header::new(DISPATCH_UPSCALE),
+        command_list: list.as_raw(),
+        color: texture(COLOUR),
+        depth: texture(DEPTH),
+        motion_vectors: texture(MOTION),
+        exposure: texture(EXPOSURE),
+        reactive: texture(REACTIVE),
+        transparency_and_composition: Resource::NONE,
+        output: texture(OUTPUT),
+        jitter_offset: Floats { x: camera.jitter[0], y: camera.jitter[1] },
+        motion_vector_scale: Floats { x: camera.motion_scale[0], y: camera.motion_scale[1] },
+        render_size: render.into(),
+        upscale_size: output.into(),
+        enable_sharpening: sharpness > 0.0,
+        sharpness,
+        frame_time_delta: frame_ms,
+        pre_exposure: if pre_exposure > 0.0 { pre_exposure } else { 1.0 },
+        reset: camera.reset,
+        camera_near: camera.near,
+        camera_far: camera.far,
+        camera_fov_angle_vertical: camera.fov_y,
+        view_space_to_meters_factor: 1.0,
+        flags: 0,
+    };
+    // SAFETY: our context; live textures in the states given, an open list.
+    let code = unsafe { (ffx.dispatch)(&mut *upscaler.context, (&raw mut dispatch).cast()) };
+    if code != OK {
+        return Err(format!("the upscale dispatch failed (code {code})"));
+    }
+    Ok(made)
 }
 
 /// `VICTORY_FSR_FRAMEGEN_DEBUG=1`: tear and pacing lines drawn.

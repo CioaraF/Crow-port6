@@ -146,13 +146,19 @@ pub fn run(
     // `VICTORY_FSR_PATH=1`: the title's FidelityFX path at VICTORY_DLSS_MODE's
     // scale with its own FidelityFX upscaling (no Streamline).
     let fsr_path = std::env::var_os("VICTORY_FSR_PATH").is_some_and(|v| v == "1");
-    let upscaler = (available.dlss || available.framegen || available.fsr_framegen || fsr_path)
+    let upscaler = (available.dlss || available.framegen || available.fsr_framegen || available.fsr_upscale || fsr_path)
         .then_some(asked.mode);
     // What this card does for frame generation (also on the picture for the first seconds).
     for (i, line) in victory_hle::streamline::notice_at_start().iter().enumerate() {
         println!("{}{line}", if i == 0 { "frame gen      " } else { "               " });
     }
-    if fsr_path && !asked.any() {
+    if available.fsr_upscale {
+        println!(
+            "upscaling      AMD's FSR upscaler in place of the title's, scene at the {} scale ({}) (VICTORY_FSR_UPSCALE=1)",
+            asked.mode.name(),
+            asked.mode.scale()
+        );
+    } else if fsr_path && !asked.any() {
         println!(
             "upscaling      the title's own FidelityFX at the {} scale (VICTORY_FSR_PATH=1)",
             asked.mode.name()
