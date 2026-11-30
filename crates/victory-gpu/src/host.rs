@@ -10114,7 +10114,7 @@ impl HostList {
                     }
                     batch.fill();
                     batch.need(join::Need::Title);
-                    batch.title_written();
+                    batch.title_written_in(dst, dst + len);
                     if crate::heap_marks::on() && crate::descriptor::in_shader_heap(dst, len) {
                         crate::heap_marks::prep_wrote();
                     }
@@ -10152,7 +10152,7 @@ impl HostList {
                     batch.fill();
                     if free {
                         batch.need(join::Need::Title);
-                        batch.title_written();
+                        batch.title_written_in(p.dst, p.dst + p.len);
                     }
                     if let Some(bytes) = p.prepare(free) {
                         batch.placed.push((p.shadow.clone(), p.dst, bytes));
@@ -10308,6 +10308,22 @@ static SPLIT: [std::sync::atomic::AtomicU64; 16] = [const { std::sync::atomic::A
 /// those known to copy nothing, and those done on several threads.
 static FLUSHES: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
+/// Since the last frame-rate line: steps that wrote a known range of title memory and flushed
+/// only the refreshes that range meets ([`Batch::title_written_in`]).
+static WRITES_BY_RANGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `VICTORY_WRITE_BY_RANGE=1`: a step that writes a known range of title memory (a buffer copy,
+/// a copy at its place) flushes only the waiting refreshes of copies that range meets, and
+/// forgets only those copies' being brought up to date ahead; other copies' refreshes wait on.
+/// Off: every such step flushes every waiting refresh, as before.
+///
+/// From the earlier VIctory build (fsr-fg f4631f18), RTX 3060, native Series S, prologue: the
+/// submitting thread 93.5 to 69 ms a frame, flushes 50 to 22 a frame, frames 13.6 to 14.3 fps.
+fn write_by_range() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::switch::on("VICTORY_WRITE_BY_RANGE"))
+}
+
 /// Since the last frame-rate line, nanoseconds of the submitting thread
 /// around its submissions ([`Host::send_late`]).
 static AFTER_SEND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -10351,9 +10367,16 @@ fn submit_split_line(frames: f64) {
     let ms: [f64; 16] = std::array::from_fn(|i| SPLIT[i].swap(0, Ordering::Relaxed) as f64 / 1e6 / frames);
     let f: [f64; 4] = std::array::from_fn(|i| FLUSHES[i].swap(0, Ordering::Relaxed) as f64 / frames);
     let after = AFTER_SEND.swap(0, Ordering::Relaxed) as f64 / 1e6 / frames;
+    let by_range = WRITES_BY_RANGE.swap(0, Ordering::Relaxed) as f64 / frames;
     let all: f64 = [0, 1, 2, 3, 4, 5, 11, 12, 13, 14, 15].iter().map(|&i| ms[i]).sum();
     if all + after <= 0.0 {
         return;
+    }
+    if by_range > 0.0 {
+        tracing::info!(
+            "steps that wrote a known range of title memory and flushed only the refreshes they met, per frame \
+             (VICTORY_WRITE_BY_RANGE): {by_range:.1}"
+        );
     }
     tracing::info!(
         "preparing per frame, the submitting thread: {all:.1} ms in its submissions: {:.1} asking the write watch ({:.1} of them \
@@ -11145,6 +11168,40 @@ impl Batch {
         self.ahead.clear();
         self.last_ahead = (0, 0, 0);
         self.textures.clear();
+    }
+
+    /// [`Batch::title_written`] for a step that writes `[from, to)` of title memory alone
+    /// ([`write_by_range`]): the front pass and the textures as there, but of the waiting
+    /// refreshes only those of copies that range meets are done now, and only those copies
+    /// are no longer up to date ahead. A range shown at other addresses too (a view of the
+    /// same memory elsewhere) is written there as well: then as [`Batch::title_written`].
+    fn title_written_in(&mut self, from: usize, to: usize) {
+        if !write_by_range() || from >= to || !crate::inplace::shown_elsewhere(from, to).is_empty() {
+            self.title_written();
+            return;
+        }
+        self.join_front();
+        self.refresh_textures();
+        self.textures.clear();
+        let meets = |r: &(std::sync::Arc<crate::shadow::Shadow>, usize, usize)| r.1 < to && from < r.2;
+        if self.refreshes.iter().any(meets) {
+            let (hit, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.refreshes).into_iter().partition(meets);
+            let (began, n) = (std::time::Instant::now(), hit.len());
+            let _flush = crate::timeline::span("refreshes of copies a write meets");
+            self.refreshes = hit;
+            self.flush_all();
+            self.refreshes = keep;
+            self.index.clear();
+            for (at, r) in self.refreshes.iter().enumerate() {
+                self.index.insert(std::sync::Arc::as_ptr(&r.0) as usize, at);
+            }
+            SPLIT[6].fetch_add(began.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            FLUSHES[0].fetch_add(1, Ordering::Relaxed);
+            FLUSHES[1].fetch_add(n as u64, Ordering::Relaxed);
+        }
+        self.ahead.retain(|_, (a, b)| !(*a < to && from < *b));
+        self.last_ahead = (0, 0, 0);
+        WRITES_BY_RANGE.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Before the steps of `runs` ([`refresh_front`]), a new part of the

@@ -59,6 +59,9 @@ const SETTINGS: &[(&str, &str)] = &[
     ("VICTORY_CARD_REHASH_RUNS", "1"),
     ("VICTORY_JOIN_COPIES", "1"),
     ("VICTORY_CARD_STEPS", "2"),
+    // A write of title memory flushes only the refreshes it meets (RTX 3060: the submitting
+    // thread 93.5 to 69 ms a frame, the earlier VIctory build f4631f18)
+    ("VICTORY_WRITE_BY_RANGE", "1"),
     ("VICTORY_CARD_BUFFERS_MIN_KB", "64"),
     ("VICTORY_INDIRECT_WINDOW", "1"),
     ("VICTORY_INDIRECT_BATCH", "2"),
