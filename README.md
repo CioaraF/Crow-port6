@@ -199,6 +199,7 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md). In short:
 
 | Document | What's in it |
 |---|---|
+| [docs/big-picture.md](docs/big-picture.md) | **Start here for performance work:** one frame from the console's RDNA 2 to an NVIDIA PC, every translation in between, its cost and where the room is |
 | [docs/crow-victory-changes.md](docs/crow-victory-changes.md) | Every change in this fork: switch, default, files, measurements, commit |
 | [docs/tested-pc.md](docs/tested-pc.md) | The tested PC, the settings, the method, all measured results |
 | [docs/performance-notes.md](docs/performance-notes.md) | Profiling how-to, frame-time breakdown, what was tried and rejected, what to do next |

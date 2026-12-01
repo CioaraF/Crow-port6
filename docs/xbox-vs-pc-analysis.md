@@ -1,5 +1,7 @@
 # How the console does the work, and what translating it costs on a PC
 
+*See also [big-picture.md](big-picture.md): the whole path of a frame and every translation, with RDNA 2 detail.*
+
 *Analysis, 2026-12-01. Sources: public hardware facts (linked at the end) and what Crow-victory's own
 code shows about the title's behaviour. Microsoft's detailed D3D12.x documentation is open only to
 members of its NDA developer program. It was not read, and nothing from it is used here.*
