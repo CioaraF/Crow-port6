@@ -18,6 +18,11 @@ with the same draw counts.
 | 2026-11-30 | [F1 FSR scale "1280 x 720 (AMD FSR, faster)"](#f1-fsr-scale-1280-x-720-amd-fsr-faster) | `--fsr quality-amd` | user's choice |
 | 2026-11-30 | [CPU timers for the GPU-copy planning; `VICTORY_SEND_WIDE_KB`](#cpu-timers-for-the-gpu-copy-planning) | `VICTORY_SEND_WIDE_KB` | off |
 | 2026-12-01 | [Renamed to Crow-victory; launcher, tools and docs](#renamed-to-crow-victory) | `CROW_*` | |
+| 2026-12-02 | [The sea renders again: precompiled pipelines off](#the-sea-renders-again) | `VICTORY_PRECOMPILED` | `0` |
+| 2026-12-02 | [Water fixes from foxhound](#water-fixes-from-foxhound) | `VICTORY_UNORDERED_NOW_KB`, `VICTORY_WATER_*` | on (as foxhound) |
+| 2026-12-02 | [BCPack BC7 dictionary fix](#bcpack-bc7-dictionary-fix) | `VICTORY_BCPACK_BC7_FIX` | off (to test) |
+| 2026-12-02 | [Dead ray-tracing passes left out](#dead-ray-tracing-passes-left-out) | `VICTORY_RT_SKIP_DEAD`, `VICTORY_RT_SKIP_GATHER_COPY` | off (to measure) |
+| 2026-12-02 | [Measurement switches](#measurement-switches) | `VICTORY_SPAN_TIMES`, `VICTORY_UPLOAD_STATS` | off |
 
 ---
 
@@ -180,3 +185,41 @@ Files: `crates/victory-gpu/src/host.rs` (`CARD_PARTS`, `CARD_BEFORE`),
 
 The internal crate names (`victory-*`), the `VICTORY_*` runtime switches and the cache formats
 are unchanged, so caches and settings from Whiplash NVIDIA keep working.
+
+## The sea renders again
+
+*2026-12-02.* At the user's beach save the sea was see-through: only the seabed and seagrass
+under a green tint, no surface and no wakes. Not the water-light programs, the paired form,
+texture copies or any launcher switch (each tested at the same save). The ultimate build, which
+draws the water, does not make the title's precompiled pipelines (device methods 0x1c8 and
+0x218) at all; Whiplash makes some of them from the title's precompiled code, and some of those
+draw wrong. `VICTORY_PRECOMPILED=0` (now the launcher default): turquoise water with its
+surface and wakes, 15.9 fps median against 15.5-17.4 in the other runs at that save. Still open:
+which of the two methods draws wrong (`graphics` or `compute` turns one back on;
+compute alone ran at 16.7-17.3 fps, its water not yet seen).
+
+## Water fixes from foxhound
+
+*2026-12-02.* Ports of readmet3xt-lab/foxhound 84c5514 (the water's tiled light on 32-lane
+waves), 86ed737 (small writable textures get host copies with their views: the terrain's page
+table, the ground beside water) and 467a5b5 (the ocean's height map tiled for the title's CPU).
+Details in the commit.
+
+## BCPack BC7 dictionary fix
+
+*2026-12-02.* `VICTORY_BCPACK_BC7_FIX=1` reads the BC7 dictionary with all 32 index slots, as
+VIctory-NVIDIA always does (f9de61c5) and El1xr offers (#374); the old reading put most BC7
+blocks' indices one pixel early. Off until compared in screenshots.
+
+## Dead ray-tracing passes left out
+
+*2026-12-02.* `VICTORY_RT_SKIP_DEAD=1` / `VICTORY_RT_SKIP_GATHER_COPY=1`: the skinning, hair,
+probe-trace, visibility-buffer and gather-copy passes that only feed ray tracing, left out while
+the structure builder is off (from ScarlettPort; VI-BR-PORT measured the same on Series S). Off
+until measured here.
+
+## Measurement switches
+
+*2026-12-02.* `VICTORY_SPAN_TIMES=1` (the release build's spans summed by name on the frame
+line) and `VICTORY_UPLOAD_STATS=1` (what goes up to the card, by title buffer):
+docs/more-fps-plan.md steps A1, A2 and A8.

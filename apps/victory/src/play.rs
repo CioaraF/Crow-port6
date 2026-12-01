@@ -127,6 +127,14 @@ const SETTINGS: &[(&str, &str)] = &[
     ),
     // Left out: the decal heap's defragmentation and the heat-haze pass
     ("VICTORY_LEAVE_OUT", "02384a60fda6f2d0,731a39171b568298"),
+    // The title's precompiled pipelines (device methods 0x1c8 and 0x218) are not made: it goes
+    // without them, as on every other VIctory build. Made, some drew wrong: the sea came out
+    // see-through, only the seabed and seagrass under a green tint, no surface (RTX 3060, Series
+    // S, the user's beach save, 2026-12-01). With them off the water is turquoise with its
+    // surface and wakes, at the same frame rate (15.9 fps median against 15.5-17.4 in the other
+    // runs there). Which of the two methods draws wrong is not yet known: `graphics` or `compute`
+    // turns one back on.
+    ("VICTORY_PRECOMPILED", "0"),
     // Pipelines the title makes are written down, for `victory warm`
     ("VICTORY_PIPELINE_BOOK", "1"),
     // Memory stack (skornuta): texture slots left unused are given back, old command allocators
