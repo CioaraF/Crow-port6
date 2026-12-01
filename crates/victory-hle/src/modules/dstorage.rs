@@ -1644,10 +1644,15 @@ fn bcpack_tables() -> Result<&'static Tables, HRESULT> {
     }
 }
 
-/// The tables VIctory ships with.
+/// The tables VIctory ships with; `VICTORY_BCPACK_BC7_FIX=1` reads their BC7 dictionary with
+/// all 32 index slots ([`bcpack::bc7_fix_from_env`]).
 #[cfg(not(test))]
 fn load_bcpack_tables() -> Result<Tables, String> {
-    Tables::builtin().map_err(|e| format!("the built-in BCPack tables: {e}"))
+    let fix = bcpack::bc7_fix_from_env();
+    if fix {
+        tracing::info!("dstorage: BCPack BC7 dictionary read with all 32 index slots (VICTORY_BCPACK_BC7_FIX=1)");
+    }
+    Tables::builtin_with(fix).map_err(|e| format!("the built-in BCPack tables: {e}"))
 }
 
 /// Tests decode streams made against tables of their own, from this folder.

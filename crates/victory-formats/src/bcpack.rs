@@ -126,10 +126,27 @@ impl Reader<'_> {
     }
 }
 
+/// `VICTORY_BCPACK_BC7_FIX=1`: the BC7 dictionary is read with all 32 index slots in order
+/// ([`Tables::parse_with`]), as Microsoft's decoder reads them. Off by default: the old reading,
+/// which puts most BC7 blocks' indices one pixel early.
+pub fn bc7_fix_from_env() -> bool {
+    std::env::var_os("VICTORY_BCPACK_BC7_FIX").is_some_and(|v| v == "1")
+}
+
 impl Tables {
     /// The tables VIctory ships with.
     pub fn builtin() -> Result<Tables, Error> {
-        Tables::parse(include_bytes!("bcpack-tables.bin"))
+        Tables::builtin_with(false)
+    }
+
+    /// The shipped tables, the BC7 dictionary read as [`Tables::parse_with`].
+    pub fn builtin_with(bc7_all_slots: bool) -> Result<Tables, Error> {
+        Tables::parse_with(include_bytes!("bcpack-tables.bin"), bc7_all_slots)
+    }
+
+    /// [`Tables::parse_with`] with the old BC7 dictionary reading.
+    pub fn parse(bytes: &[u8]) -> Result<Tables, Error> {
+        Tables::parse_with(bytes, false)
     }
 
     /// Reads the table file: 128 x 9 u16 model frequencies (per bucket, the
@@ -139,7 +156,14 @@ impl Tables {
     /// 6 + 16 B, BC3 8 + 32 B, BC4 2 + 16 B, BC5 4 + 32 B, BC6H (u8 mode,
     /// 12 u16, u8 mode, 16 i16), BC7 (u16 control, 24 u16, 2 u8, 2 B,
     /// 16 + 15 i16). Little-endian, no padding. Every model must tile 65536.
-    pub fn parse(bytes: &[u8]) -> Result<Tables, Error> {
+    ///
+    /// `bc7_all_slots`: the word after each BC7 entry's widths is read as pixel 0's index and all
+    /// 32 slots follow in order (the last spills into set 1, which no entry uses: 0 bits), as
+    /// Microsoft's decoder reads them. Otherwise that word is skipped and the indices land one
+    /// pixel early, which made most blocks of the title's BC7 streams come out wrong
+    /// (ProjectLeonida/mandy b589e0fe: 2,101,646 of 2,866,176 blocks of 381 streams). After
+    /// trustno1-coder/VIctory-NVIDIA f9de61c5 and kylepelham/El1xr (davutsimsekk, #374), GPL-3.0.
+    pub fn parse_with(bytes: &[u8], bc7_all_slots: bool) -> Result<Tables, Error> {
         if bytes.len() != TABLES_SIZE {
             return Err(Error("table file has the wrong size"));
         }
@@ -230,10 +254,15 @@ impl Tables {
                     bits: [r.u8(), r.u8()],
                     ..Default::default()
                 };
-                // Unused: the widths again in all entries but the first.
-                r.u16();
-                // Only 15 slots for set 1, which no entry uses (0 bits).
-                for v in &mut ix.ix.as_flattened_mut()[..31] {
+                let n = if bc7_all_slots {
+                    32
+                } else {
+                    // Taken as unused: the widths again in all entries but the first.
+                    r.u16();
+                    // Only 15 slots for set 1, which no entry uses (0 bits).
+                    31
+                };
+                for v in &mut ix.ix.as_flattened_mut()[..n] {
                     *v = r.u16() as i16;
                 }
                 (ep, ix)
@@ -2082,3 +2111,30 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod bc7_fix_tests {
+    use super::Tables;
+
+    /// With all 32 slots read, each BC7 dictionary entry's indices are the old reading's moved
+    /// one pixel later, and the old reading's first index is the word it skipped.
+    #[test]
+    fn all_slots_read_the_same_words_one_pixel_later() {
+        let old = Tables::builtin_with(false).unwrap();
+        let fixed = Tables::builtin_with(true).unwrap();
+        assert_eq!(old.bc7.len(), fixed.bc7.len());
+        let mut moved = 0;
+        for ((old_ep, old_ix), (new_ep, new_ix)) in old.bc7.iter().zip(&fixed.bc7) {
+            assert_eq!(old_ep.ctrl, new_ep.ctrl);
+            assert_eq!(old_ix.bits, new_ix.bits);
+            let (o, n) = (old_ix.ix.as_flattened(), new_ix.ix.as_flattened());
+            assert_eq!(&o[..31], &n[1..32]);
+            moved += usize::from(o[..31] != n[..31]);
+        }
+        assert!(moved > 0, "the two readings differ for some entries");
+        // Everything else is read the same way.
+        assert_eq!(old.bc1.len(), fixed.bc1.len());
+        assert_eq!(old.freq, fixed.freq);
+    }
+}
+
