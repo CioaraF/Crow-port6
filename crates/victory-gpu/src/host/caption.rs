@@ -8,12 +8,12 @@
 //!
 //! On, after the window's own text:
 //!
-//! ` | VIctory-ALFRED 1a2b3c4 diag | 7 fps 137.8 ms/frame | gpu 3D 47%, cpu 17% of all cores, ram 22481 MB private
+//! ` | Crow-victory 1a2b3c4 diag | 7 fps 137.8 ms/frame | gpu 3D 47%, cpu 17% of all cores, ram 22481 MB private
 //! | 6396 draws/frame | VRAM 17.8 of 22.3 GB budget | up 6:13 | preparing 12.3, host waits 98.1 ms/frame
 //! | RTX 5090, 32 GB, driver 591.44`
 //!
 //! - the build's name first ([`build_name`]): this line's own name,
-//!   `VIctory-ALFRED`, and the commit's short hash as the build script read
+//!   `Crow-victory`, and the commit's short hash as the build script read
 //!   it (`unknown` outside a checkout), or `VICTORY_BUILD_NAME` in place of
 //!   both, so two builds' bars tell them apart.
 //! - `diag`, `release` or `debug`: how the build was made ([`kind`]).
@@ -142,7 +142,7 @@ fn text(name: &str, kind: &str, figures: &Figures, sample: &Sample) -> String {
 /// This line's own name for itself on the bar (the public repository's
 /// spelling). With the switch off the title bar keeps the base's own text,
 /// `VIctory-NVIDIA` (its caption text in `host.rs`).
-const OWN_NAME: &str = "VIctory-ALFRED";
+const OWN_NAME: &str = "Crow-victory";
 
 /// What stands in for a `VICTORY_BUILD_NAME` that is no public label.
 const FALLBACK: &str = "build";
@@ -928,7 +928,7 @@ mod tests {
     /// The build's name in the tests' expected texts: the default for a
     /// commit. `1a2b3c4` and `1a2b3c4d5` are invented
     /// hashes, not commits of any repository.
-    const NAME: &str = "VIctory-ALFRED 1a2b3c4";
+    const NAME: &str = "Crow-victory 1a2b3c4";
 
     /// Readings at `at` with nothing read.
     fn readings(at: Instant) -> Readings {
@@ -1049,7 +1049,7 @@ mod tests {
         if std::env::var("VICTORY_BUILD_NAME").is_ok_and(|name| !name.trim().is_empty()) {
             return;
         }
-        let commit = on.strip_prefix("Window | VIctory-ALFRED ").and_then(|rest| rest.split(' ').next());
+        let commit = on.strip_prefix("Window | Crow-victory ").and_then(|rest| rest.split(' ').next());
         assert!(
             commit.is_some_and(|c| c == "unknown" || (c.len() == 7 && c.bytes().all(|b| b.is_ascii_hexdigit()))),
             "the default name: this line's own and the commit's short hash: {on}"
@@ -1065,11 +1065,11 @@ mod tests {
         assert_eq!(build_identity("1a2b3c4", Some("neon")), "neon");
         assert_eq!(build_identity("1a2b3c4", Some(" neon-2.1\n")), "neon-2.1", "the name is trimmed");
         for blank in ["", "  ", "\t\n"] {
-            assert_eq!(build_identity("1a2b3c4", Some(blank)), "VIctory-ALFRED 1a2b3c4", "a blank name {blank:?} is none");
+            assert_eq!(build_identity("1a2b3c4", Some(blank)), "Crow-victory 1a2b3c4", "a blank name {blank:?} is none");
         }
-        assert_eq!(build_identity("C:/x", None), "VIctory-ALFRED unknown");
-        assert_eq!(build_identity("1a2b3c4d5", None), "VIctory-ALFRED unknown");
-        assert_eq!(build_identity("1a2b3c4+dirty", None), "VIctory-ALFRED unknown");
+        assert_eq!(build_identity("C:/x", None), "Crow-victory unknown");
+        assert_eq!(build_identity("1a2b3c4d5", None), "Crow-victory unknown");
+        assert_eq!(build_identity("1a2b3c4+dirty", None), "Crow-victory unknown");
         assert_eq!(option_env!("VICTORY_GPU_BUILD_BRANCH"), None, "the build script reads no branch");
         let own = env!("VICTORY_GPU_BUILD_COMMIT");
         assert!(own == "unknown" || (own.len() == 7 && own.bytes().all(|b| b.is_ascii_hexdigit())), "{own:?}");
@@ -1224,7 +1224,7 @@ mod tests {
     fn on_the_caption_says_the_processs_figures() {
         assert_eq!(
             text(NAME, "diag", &figures(), &sample()),
-            " | VIctory-ALFRED 1a2b3c4 diag | 7 fps 137.8 ms/frame | gpu 3D 47%, cpu 17% of all cores, ram 22481 MB private \
+            " | Crow-victory 1a2b3c4 diag | 7 fps 137.8 ms/frame | gpu 3D 47%, cpu 17% of all cores, ram 22481 MB private \
              | 6396 draws/frame | VRAM 17.8 of 22.3 GB budget | up 6:13 | preparing 12.3, host waits 98.1 ms/frame"
         );
     }
@@ -1235,7 +1235,7 @@ mod tests {
         let sample = Sample { vram: None, ..sample() };
         assert_eq!(
             text(NAME, "release", &figures(), &sample),
-            " | VIctory-ALFRED 1a2b3c4 release | 7 fps 137.8 ms/frame | gpu 3D 47%, cpu 17% of all cores, ram 22481 MB private \
+            " | Crow-victory 1a2b3c4 release | 7 fps 137.8 ms/frame | gpu 3D 47%, cpu 17% of all cores, ram 22481 MB private \
              | 6396 draws/frame | up 6:13 | preparing 12.3, host waits 98.1 ms/frame"
         );
     }
@@ -1259,7 +1259,7 @@ mod tests {
         let sample = Sample { gpu: None, cpu: None, ram: None, vram: None, up: None, card: None };
         assert_eq!(
             text(NAME, "diag", &figures(), &sample),
-            " | VIctory-ALFRED 1a2b3c4 diag | 7 fps 137.8 ms/frame | gpu 3D -, cpu -, ram - | 6396 draws/frame | up - \
+            " | Crow-victory 1a2b3c4 diag | 7 fps 137.8 ms/frame | gpu 3D -, cpu -, ram - | 6396 draws/frame | up - \
              | preparing 12.3, host waits 98.1 ms/frame"
         );
     }
@@ -1271,7 +1271,7 @@ mod tests {
         let sample = Sample { card: Some("RTX 5090, 32 GB, driver 591.44"), ..sample() };
         assert_eq!(
             text(NAME, "diag", &figures(), &sample),
-            " | VIctory-ALFRED 1a2b3c4 diag | 7 fps 137.8 ms/frame | gpu 3D 47%, cpu 17% of all cores, ram 22481 MB private \
+            " | Crow-victory 1a2b3c4 diag | 7 fps 137.8 ms/frame | gpu 3D 47%, cpu 17% of all cores, ram 22481 MB private \
              | 6396 draws/frame | VRAM 17.8 of 22.3 GB budget | up 6:13 | preparing 12.3, host waits 98.1 ms/frame \
              | RTX 5090, 32 GB, driver 591.44"
         );

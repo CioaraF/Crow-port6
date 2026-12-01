@@ -174,7 +174,7 @@ const CHANGED_NOW: &str = "Changed: applied live.";
 const CHANGED_LATER: &str = "Changed: applies after a restart.";
 const LEGEND: &str = "* = Changed: applies after a restart.";
 /// The last line of the box: where this build comes from.
-const REPO: &str = "VIctory-ALFRED, built on VIctory-NVIDIA and foxhound";
+const REPO: &str = "Crow-victory, built on Whiplash, VIctory-NVIDIA and foxhound";
 const RIM: u32 = 4;
 const UPLOADS: usize = 4;
 
@@ -1919,7 +1919,7 @@ mod tests {
             }
         }
         assert_eq!(ACTIONS[PRELOAD], "Precompile shaders (restarts the game)");
-        assert_eq!(REPO, "VIctory-ALFRED, built on VIctory-NVIDIA and foxhound");
+        assert_eq!(REPO, "Crow-victory, built on Whiplash, VIctory-NVIDIA and foxhound");
         assert!(CONFIRM_PRELOAD.len() <= COLUMNS as usize);
         assert_eq!(CONFIRM_PRELOAD, "Press Enter again to save, close the game and precompile the shaders.");
         assert!(KEYS.ends_with("F1 or Esc: close"));

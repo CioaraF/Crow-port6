@@ -219,7 +219,8 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md). In short:
 - **Whiplash NVIDIA** by the Whiplash team and contributors: the base of this fork, and nearly
   all of the code here. That includes the shader compiler, D3D12 backend, HLE, residency manager,
   ray tracing, DLSS / FSR 3 interposition, F1 menu, F3 HUD and replay.
-- **VIctory** and its forks, on which Whiplash builds.
+- **[VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)** and **[foxhound](https://github.com/readmet3xt-lab/foxhound)**, on which Whiplash builds, and **[VIctory](https://github.com/Marvisak/VIctory)**, where it all started.
+- Fixes ported from other forks are credited in their commits and in [docs/crow-victory-changes.md](docs/crow-victory-changes.md).
 - Crow-victory's changes: CioaraF, with Claude (Anthropic) as coding assistant.
 - AMD FidelityFX SDK (FSR upscaler and frame generation) and NVIDIA Streamline / DLSS are their
   owners' and are not included. You fetch them yourself under their licences.
