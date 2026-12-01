@@ -6,7 +6,9 @@ time.
 
 This plan takes the techniques in the GTAC project's development notes on unified memory and
 CPU/GPU optimisation, and maps each one onto Crow-victory's code and measurements. Some already
-exist here, some are the next steps, and some don't apply to how Crow-victory works.
+exist here, some are the next steps, and some don't apply to how Crow-victory works. Why the
+translation, not the hardware, is the limit, and how the console does each part of the work:
+[xbox-vs-pc-analysis.md](xbox-vs-pc-analysis.md).
 
 ## Where we start
 
@@ -80,6 +82,9 @@ one question that decides phase 2.
 | A4 | **A timeline of 3 frames** in the house scene | Every wait of the submitting thread and the title's render thread, and who ends it. Decides C5 | Diagnostics build, `VICTORY_TIMELINE=60,3,<file>`, read in Perfetto |
 | A5 | **Which queue the refresh copies run on**, and whether the GPU waits for them | Whether a copy queue (C7) would overlap anything | Code reading, plus `VICTORY_EVENT_TIMES=1` (the "ours" kinds) |
 | A6 | **CPU and GPU on one timeline** | How much the GPU idles while the CPU prepares | Nsight Systems on the release build |
+| A7 | **In-place title memory on this PC:** `VICTORY_INPLACE_PROBE=1`, then `VICTORY_INPLACE=1` (the title's private memory read by the GPU where it is, no copy) against the base, in the house scene | Whether the GPU reading across PCIe beats tracking and copying on an RTX 3060. Already built, off, never measured here. Decides C2 and the placement policy | Bench harness: an existing switch, no new code |
+| A8 | **CPU cost of streaming while moving:** BCPack decoding and texture uploads, in a scene where the player walks (keys file) | Whether decompression, which the console does in hardware, takes frame time from the title's threads | Frame-line timers or a sampling profile, with `Start-Explore.ps1` |
+| A9 | **How much the title's command lists repeat** from frame to frame (same pipelines, tables, addresses) | Whether caching translated command work (C6 and beyond) can pay | New log lines: hashes of each list's translated content |
 
 ## Phase 2: code changes, ranked by what they can save
 
@@ -90,7 +95,7 @@ in the launcher only if it is faster with the same picture.
 | # | Change | Targets | Depends on | Risk |
 |---|---|---|---|---|
 | C1 | **Finer copies:** send the written 4 KiB pages inside a 64 KiB piece, not the whole piece, at least for the hottest buffers | The 31 MB a frame (4.3 ms taking bytes) and the GPU's copy work | A1 shows real over-copy | More ranges to record (3.7 ms today): merge nearby pages |
-| C2 | **Hot CPU-written buffers in BAR memory:** for buffers the title rewrites every frame and the GPU only reads, keep the host copy in CPU-visible VRAM (`GPU_UPLOAD`) and write the changed bytes straight there | The staging copy and part of the copy list | A1 names the buffers | CPU reads from BAR memory are very slow, so only for buffers the layer never reads back |
+| C2 | **Hot CPU-written buffers in place or in BAR memory:** for buffers the title rewrites every frame and the GPU only reads, either let the GPU read them in place (`VICTORY_INPLACE`, A7) or keep the host copy in CPU-visible VRAM (`GPU_UPLOAD`) and write the changed bytes straight there, sequentially | The tracking, the staging copy and part of the copy list | A1 names the buffers; A7 | CPU reads from BAR memory are very slow, so only for buffers the layer never reads back. **Never** for buffers the GPU writes: upstream's Trap T4a (UAVs on `GPU_UPLOAD`: 26.9 GB of uncached read-backs, missing hair), external-rd-roadmap.md |
 | C3 | **Write generations for refresh checks:** a counter per shadow bumped wherever a write is recorded; a check whose counter hasn't moved is skipped | Refreshes, ~15 ms | | A write path that doesn't bump the counter leaves a stale copy: wrong or missing textures |
 | C4 | **Cheaper write watch:** skip regions the GPU owns, merge calls, harvest on a helper thread while the previous frame submits | Write watch, ~9.6 ms | A3 | The reset must stay ordered with the title's writes |
 | C5 | **Prepare frame N+1 on other cores:** refresh checks and copy planning run ahead, into their own staging, while frame N is submitted | Takes most of C1-C4's remaining cost off the critical path | C3, A4 | Largest change: ownership of staging buffers and fences, and late title writes |
