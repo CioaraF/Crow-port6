@@ -337,6 +337,12 @@ pub(super) fn take(host: &Host, dirty: &[(std::sync::Arc<Shadow>, Vec<(usize, us
         }
     };
     crate::land::each_under(work.len(), &one);
+    if upload_stats::on() {
+        for ((shadow, _), copy) in dirty.iter().zip(&copies) {
+            let bytes: u64 = copy.runs.iter().map(|r| r.2 as u64).sum::<u64>() + u64::from(copy.pairs.1) * 4;
+            upload_stats::add(shadow.span(), bytes, copy.runs.len() as u64 + u64::from(copy.pairs.1));
+        }
+    }
     STATS[0].fetch_add(moves.iter().map(|m| m.2 as u64).sum(), Ordering::Relaxed);
     STATS[1].fetch_add(moves.len() as u64, Ordering::Relaxed);
     STATS[2].fetch_add(copies.iter().map(|c| u64::from(c.pairs.1)).sum(), Ordering::Relaxed);
@@ -469,5 +475,68 @@ mod tests {
         );
         // Emergency trim (keep == 0) drops everything.
         assert!(apply(&[40 * mib, 16 * mib, 8 * mib], 0).is_empty());
+    }
+}
+
+/// `VICTORY_UPLOAD_STATS=1` (off by default): what [`take`] sends up, by the title buffer it is
+/// of, so the frame line can name the buffers behind the ~31 MB a frame (docs/more-fps-plan.md,
+/// step A1). Counted after the bytes are taken; one lock per copy sent.
+pub(crate) mod upload_stats {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::sync::OnceLock;
+
+    /// (title start, length) -> (bytes, runs and single words sent).
+    static SENT: Mutex<Option<HashMap<(u64, u64), (u64, u64)>>> = Mutex::new(None);
+
+    pub(crate) fn on() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| {
+            let on = std::env::var_os("VICTORY_UPLOAD_STATS").is_some_and(|v| v == "1");
+            if on {
+                tracing::info!("what goes up to copies in the card's memory is counted by title buffer (VICTORY_UPLOAD_STATS=1)");
+            }
+            on
+        })
+    }
+
+    pub(super) fn add(span: (u64, u64), bytes: u64, pieces: u64) {
+        let mut sent = SENT.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = sent.get_or_insert_with(HashMap::new).entry(span).or_default();
+        entry.0 += bytes;
+        entry.1 += pieces;
+    }
+
+    /// The frame line's part: the total and the 20 buffers that sent the most since the last
+    /// line, a frame each (`frames`: frames since the last line).
+    pub(crate) fn line(frames: f64) {
+        if !on() || frames <= 0.0 {
+            return;
+        }
+        let taken = SENT.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
+        if taken.is_empty() {
+            return;
+        }
+        let total: u64 = taken.values().map(|v| v.0).sum();
+        let mut all: Vec<_> = taken.into_iter().collect();
+        all.sort_by_key(|e| std::cmp::Reverse(e.1.0));
+        let shown: Vec<String> = all
+            .iter()
+            .take(20)
+            .map(|((start, len), (bytes, pieces))| {
+                format!(
+                    "{:.2} MB in {:.0} pieces of {start:#x}+{:.1} MB",
+                    *bytes as f64 / 1e6 / frames,
+                    *pieces as f64 / frames,
+                    *len as f64 / 1e6
+                )
+            })
+            .collect();
+        tracing::info!(
+            "sent up to copies in the card's memory, per frame (VICTORY_UPLOAD_STATS): {:.1} MB from {} buffers; most: {}",
+            total as f64 / 1e6 / frames,
+            all.len(),
+            shown.join(" | ")
+        );
     }
 }

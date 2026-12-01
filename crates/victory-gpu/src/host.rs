@@ -12301,6 +12301,8 @@ impl Meter {
         crate::shadow::back_line(frames);
         submit_split_line(frames);
         crate::pass_events::times::line(frames);
+        crate::timeline::span_line(frames);
+        send::upload_stats::line(frames);
         fresh_open_line(frames);
         crate::heap_marks::line(frames);
         #[cfg(feature = "diagnostics")]
