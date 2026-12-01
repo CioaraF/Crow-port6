@@ -1591,7 +1591,7 @@ fn evaluate_fsr(host: &crate::host::HostList, up: &Upscale, id: u64) -> bool {
             evaluations = all,
             "FSR upscaling: recorded in place of the title's FidelityFX"
         );
-    } else if all <= 40 || all % 600 == 0 {
+    } else if all <= 40 || all.is_multiple_of(600) {
         // What moves from frame to frame (the jitter above all: without it nothing is resolved).
         let camera = up.camera;
         tracing::info!(

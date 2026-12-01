@@ -337,7 +337,7 @@ pub(crate) fn line(frames: f64) {
         .into_iter()
         .map(|(name, (ticks, n))| (name, ticks, n))
         .collect();
-    sums.sort_by(|a, b| b.1.cmp(&a.1));
+    sums.sort_by_key(|a| std::cmp::Reverse(a.1));
     let shown: Vec<String> = sums
         .iter()
         .take(40)
