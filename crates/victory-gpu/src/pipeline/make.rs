@@ -135,9 +135,113 @@ pub(super) fn rt_resolve_left_out() -> bool {
     })
 }
 
+/// The title's compute passes that only feed or read the ray-tracing structures, by the names
+/// in their containers. Without the structure builder they do work nobody uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeadRtKind {
+    /// Skinning for the structures (`CSComputeSkinning`); the picture's own skinning is
+    /// in the mesh and vertex programs.
+    Skin,
+    /// Hair geometry for the structures (`CSGenerateHairVB`).
+    Hair,
+    /// Screen-probe rays traced through the structures (`CS_ScreenProbes_TraceRays`, the
+    /// `_BVH` forms; the voxel and fallback forms stay).
+    ProbeTraceBvh,
+    /// The ray-traced visibility buffer (`CS_RaytraceVBuffer`; voxel and fallback forms stay).
+    RaytraceVBuffer,
+    /// The primary probes' gather copy (`CS_Primary_GatherCopy`).
+    PrimaryGatherCopy,
+}
+
+fn dead_rt_kind(container: &[u8]) -> Option<DeadRtKind> {
+    let has = |needle: &[u8]| container.windows(needle.len()).any(|w| w == needle);
+    if has(b"CSComputeSkinning") {
+        Some(DeadRtKind::Skin)
+    } else if has(b"CSGenerateHairVB") {
+        Some(DeadRtKind::Hair)
+    } else if has(b"CS_ScreenProbes_TraceRays") && has(b"_BVH") && !has(b"Voxels") && !has(b"Fallback") {
+        Some(DeadRtKind::ProbeTraceBvh)
+    } else if has(b"CS_RaytraceVBuffer") && !has(b"Voxels") && !has(b"Fallback") {
+        Some(DeadRtKind::RaytraceVBuffer)
+    } else if has(b"CS_Primary_GatherCopy") {
+        Some(DeadRtKind::PrimaryGatherCopy)
+    } else {
+        None
+    }
+}
+
+/// Which ray-tracing passes this start leaves out while the structure builder is off.
+/// `VICTORY_RT_SKIP_DEAD=1`: the skinning, hair, BVH probe-trace and visibility-buffer passes;
+/// `VICTORY_RT_SKIP_GATHER_COPY=1`: the primary probes' gather copy. Both off by default, and
+/// always off with `VICTORY_BVH_BUILDER=1`. Ported from ScarlettPort (ZigZagBoi1/ScarlettPort,
+/// `engine/crates/scarlett-gpu/src/pipeline/make.rs`, GPL-3.0-or-later), where skipping the work
+/// that prepares ray-tracing geometry took an RTX 3060 from 7.4-8.1 to 12.2-13.6 fps with the same
+/// picture (its README, 0.5.6, #399; measured on its older engine).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DeadRtPolicy {
+    skip_dead: bool,
+    skip_gather_copy: bool,
+}
+
+impl DeadRtPolicy {
+    fn from_env(
+        builder: Option<&std::ffi::OsStr>,
+        skip_dead: Option<&std::ffi::OsStr>,
+        skip_gather_copy: Option<&std::ffi::OsStr>,
+    ) -> Self {
+        let builder_on = builder.is_some_and(|v| v == "1");
+        Self {
+            skip_dead: !builder_on && skip_dead.is_some_and(|v| v == "1"),
+            skip_gather_copy: !builder_on && skip_gather_copy.is_some_and(|v| v == "1"),
+        }
+    }
+
+    fn current() -> Self {
+        static POLICY: OnceLock<DeadRtPolicy> = OnceLock::new();
+        *POLICY.get_or_init(|| {
+            let policy = Self::from_env(
+                std::env::var_os("VICTORY_BVH_BUILDER").as_deref(),
+                std::env::var_os("VICTORY_RT_SKIP_DEAD").as_deref(),
+                std::env::var_os("VICTORY_RT_SKIP_GATHER_COPY").as_deref(),
+            );
+            if policy.skip_dead || policy.skip_gather_copy {
+                tracing::info!(
+                    skip_dead = policy.skip_dead,
+                    skip_gather_copy = policy.skip_gather_copy,
+                    "ray-tracing compute passes without the structure builder are left out \
+                     (VICTORY_RT_SKIP_DEAD, VICTORY_RT_SKIP_GATHER_COPY)"
+                );
+            }
+            policy
+        })
+    }
+}
+
+fn dead_rt_left_out(shaders: &[Arc<Shader>], policy: DeadRtPolicy) -> Option<&'static str> {
+    if !policy.skip_dead && !policy.skip_gather_copy {
+        return None;
+    }
+    for shader in shaders.iter().filter(|s| s.stage == "compute") {
+        match dead_rt_kind(&shader.container) {
+            Some(DeadRtKind::Skin) if policy.skip_dead => return Some("ray-tracing skinning pass without BVH, left out"),
+            Some(DeadRtKind::Hair) if policy.skip_dead => return Some("ray-tracing hair geometry pass without BVH, left out"),
+            Some(DeadRtKind::ProbeTraceBvh) if policy.skip_dead => return Some("screen-probe BVH trace pass without BVH, left out"),
+            Some(DeadRtKind::RaytraceVBuffer) if policy.skip_dead => return Some("ray-tracing vbuffer pass without BVH, left out"),
+            Some(DeadRtKind::PrimaryGatherCopy) if policy.skip_gather_copy => {
+                return Some("primary probe gather-copy pass without BVH, left out");
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
     if !leave_out().is_empty() && shaders.iter().any(|s| leave_out().contains(&s.hash)) {
         return Some("named in VICTORY_LEAVE_OUT, left out");
+    }
+    if let Some(reason) = dead_rt_left_out(shaders, DeadRtPolicy::current()) {
+        return Some(reason);
     }
     if water_light_left_out(shaders) {
         return Some("the water's tiled light on a host of 32-lane waves, left out (VICTORY_WATER_LIGHT=0)");
@@ -2025,5 +2129,41 @@ mod tests {
         let started = Instant::now();
         wait_in(&p, frame, &slot);
         assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    }
+}
+
+#[cfg(test)]
+mod dead_rt_tests {
+    use super::{DeadRtKind, DeadRtPolicy, dead_rt_kind};
+    use std::ffi::OsStr;
+
+    #[test]
+    fn passes_are_known_by_their_names() {
+        assert_eq!(dead_rt_kind(b"..CSComputeSkinning.."), Some(DeadRtKind::Skin));
+        assert_eq!(dead_rt_kind(b"..CSGenerateHairVB.."), Some(DeadRtKind::Hair));
+        assert_eq!(dead_rt_kind(b"CS_ScreenProbes_TraceRays_BVH"), Some(DeadRtKind::ProbeTraceBvh));
+        assert_eq!(dead_rt_kind(b"CS_ScreenProbes_TraceRays_BVH_Voxels"), None, "the voxel form stays");
+        assert_eq!(dead_rt_kind(b"CS_ScreenProbes_TraceRays"), None, "not the BVH form");
+        assert_eq!(dead_rt_kind(b"CS_RaytraceVBuffer"), Some(DeadRtKind::RaytraceVBuffer));
+        assert_eq!(dead_rt_kind(b"CS_RaytraceVBuffer_Fallback"), None, "the fallback stays");
+        assert_eq!(dead_rt_kind(b"CS_Primary_GatherCopy"), Some(DeadRtKind::PrimaryGatherCopy));
+        assert_eq!(dead_rt_kind(b"CS_RaytracingResolve"), None);
+    }
+
+    #[test]
+    fn off_by_default_and_never_with_the_builder() {
+        let s = OsStr::new;
+        let off = DeadRtPolicy { skip_dead: false, skip_gather_copy: false };
+        assert_eq!(DeadRtPolicy::from_env(None, None, None), off);
+        assert_eq!(DeadRtPolicy::from_env(None, Some(s("0")), Some(s("0"))), off);
+        assert_eq!(
+            DeadRtPolicy::from_env(None, Some(s("1")), None),
+            DeadRtPolicy { skip_dead: true, skip_gather_copy: false }
+        );
+        assert_eq!(
+            DeadRtPolicy::from_env(None, None, Some(s("1"))),
+            DeadRtPolicy { skip_dead: false, skip_gather_copy: true }
+        );
+        assert_eq!(DeadRtPolicy::from_env(Some(s("1")), Some(s("1")), Some(s("1"))), off);
     }
 }
